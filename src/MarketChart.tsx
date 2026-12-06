@@ -96,7 +96,6 @@ export function MarketChart({
       autoSize: true,
       layout: {
         background: { color: 'transparent' },
-        fontSize: 10,
         textColor: settings.chartTextColor,
       },
       grid: {

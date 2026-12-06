@@ -449,7 +449,7 @@ button {
 }
 
 .chart-panel {
-  min-height: 364px;
+  min-height: 520px;
   min-width: 0;
   padding: 11.2px;
   display: grid;
@@ -539,7 +539,7 @@ button {
 .chart-canvas {
   position: relative;
   z-index: 1;
-  min-height: 315px;
+  min-height: 450px;
   margin-top: 7px;
   cursor: grab;
   touch-action: none;
