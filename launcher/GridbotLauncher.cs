@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net.Http;
 using System.Net.NetworkInformation;
@@ -14,13 +15,65 @@ using System.Runtime.InteropServices;
 
 public sealed class LauncherButton : Button
 {
+    private bool hovered;
+    private bool pressed;
+    public LauncherButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+    internal static GraphicsPath Rounded(RectangleF bounds, float radius)
+    {
+        var path = new GraphicsPath();
+        float diameter = radius * 2;
+        path.AddArc(bounds.X, bounds.Y, diameter, diameter, 180, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Y, diameter, diameter, 270, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+        path.AddArc(bounds.X, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hovered = true; base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hovered = pressed = false; base.OnMouseLeave(e); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { pressed = e.Button == MouseButtons.Left; base.OnMouseDown(e); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e) { pressed = false; base.OnMouseUp(e); Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Parent == null ? Color.FromArgb(15, 21, 30) : Parent.BackColor);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var color = !Enabled ? Color.FromArgb(22, 30, 41) : hovered ? FlatAppearance.MouseOverBackColor : BackColor;
+        if (pressed && Enabled) color = ControlPaint.Dark(color, 0.1f);
+        using (var shape = Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Height * 0.23f))
+        using (var fill = new SolidBrush(color))
+        using (var border = new Pen(Enabled ? FlatAppearance.BorderColor : Color.FromArgb(37, 48, 62))) {
+            e.Graphics.FillPath(fill, shape);
+            e.Graphics.DrawPath(border, shape);
+        }
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : Color.FromArgb(113, 129, 148), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (Focused && ShowFocusCues) {
+            using (var outline = Rounded(new RectangleF(3, 3, Width - 6, Height - 6), Height * 0.18f))
+            using (var pen = new Pen(Color.FromArgb(129, 225, 209))) e.Graphics.DrawPath(pen, outline);
+        }
+    }
+}
+
+public sealed class StatusPanel : Panel
+{
+    public Color Indicator = Color.FromArgb(144, 161, 181);
+    public StatusPanel() { DoubleBuffered = true; }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (!Enabled) {
-            using (var fill = new SolidBrush(Color.FromArgb(22, 30, 41))) e.Graphics.FillRectangle(fill, 1, 1, Width - 2, Height - 2);
-            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Color.FromArgb(117, 132, 150), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var shape = LauncherButton.Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Height * 0.25f))
+        using (var fill = new SolidBrush(Color.FromArgb(20, 30, 41)))
+        using (var border = new Pen(Color.FromArgb(35, 51, 65))) {
+            e.Graphics.FillPath(fill, shape);
+            e.Graphics.DrawPath(border, shape);
         }
+        float size = Height * 0.2f;
+        using (var dot = new SolidBrush(Indicator)) e.Graphics.FillEllipse(dot, Height * 0.35f, (Height - size) / 2, size, size);
     }
 }
 
@@ -32,6 +85,7 @@ public sealed class GridbotLauncher : Form
     private readonly Button stop = new LauncherButton { Text = "Beenden" };
     private readonly Button open = new LauncherButton { Text = "Öffnen" };
     private readonly Label status = new Label { Text = "Status wird geprüft", AutoSize = true };
+    private readonly StatusPanel statusPanel = new StatusPanel();
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 2000 };
     private readonly object logLock = new object();
     private bool busy;
@@ -46,12 +100,14 @@ public sealed class GridbotLauncher : Form
         base.OnHandleCreated(e);
         int dark = 1;
         DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+        int round = 2;
+        DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
     }
 
     public GridbotLauncher()
     {
         Text = "Gridbot Console";
-        ClientSize = new Size(410, 204);
+        ClientSize = new Size(410, 224);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -62,13 +118,16 @@ public sealed class GridbotLauncher : Form
         var resources = typeof(GridbotLauncher).Assembly;
         Icon = new Icon(resources.GetManifestResourceStream("Gridbot.ico"));
         var logo = new PictureBox { Image = Image.FromStream(resources.GetManifestResourceStream("Gridbot.png")), SizeMode = PictureBoxSizeMode.Zoom };
-        logo.SetBounds(20, 20, 48, 48);
-        var title = new Label { Text = "Gridbot Console", AutoSize = true, Font = new Font("Segoe UI", 14, FontStyle.Bold), Location = new Point(80, 19) };
-        var subtitle = new Label { Text = "Deine Grid-Trading-Konsole", AutoSize = true, ForeColor = Color.FromArgb(144, 161, 181), Location = new Point(82, 47) };
-        status.Location = new Point(20, 88);
-        start.SetBounds(20, 121, 116, 36);
-        open.SetBounds(147, 121, 116, 36);
-        stop.SetBounds(274, 121, 116, 36);
+        logo.SetBounds(22, 20, 48, 48);
+        var title = new Label { Text = "Gridbot Console", AutoSize = true, Font = new Font("Segoe UI", 14, FontStyle.Bold), Location = new Point(82, 19) };
+        var subtitle = new Label { Text = "Deine Grid-Trading-Konsole", AutoSize = true, ForeColor = Color.FromArgb(144, 161, 181), Location = new Point(84, 47) };
+        statusPanel.SetBounds(22, 88, 366, 38);
+        status.Location = new Point(32, 10);
+        status.BackColor = Color.FromArgb(20, 30, 41);
+        statusPanel.Controls.Add(status);
+        start.SetBounds(22, 140, 116, 38);
+        open.SetBounds(147, 140, 116, 38);
+        stop.SetBounds(272, 140, 116, 38);
         foreach (var button in new[] { start, open, stop }) {
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderColor = Color.FromArgb(48, 63, 81);
@@ -77,12 +136,14 @@ public sealed class GridbotLauncher : Form
             button.Cursor = Cursors.Hand;
             button.FlatAppearance.MouseOverBackColor = Color.FromArgb(38, 53, 69);
         }
-        start.BackColor = Color.FromArgb(25, 99, 79);
-        start.FlatAppearance.BorderColor = Color.FromArgb(48, 166, 131);
-        start.FlatAppearance.MouseOverBackColor = Color.FromArgb(29, 122, 96);
-        stop.ForeColor = Color.FromArgb(245, 161, 161);
-        var note = new Label { Text = "Offene Börsenorders bleiben beim Beenden bestehen.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(144, 161, 181), Location = new Point(20, 176) };
-        Controls.AddRange(new Control[] { logo, title, subtitle, status, start, open, stop, note });
+        start.BackColor = Color.FromArgb(40, 178, 157);
+        start.ForeColor = Color.FromArgb(7, 31, 32);
+        start.Font = new Font(Font, FontStyle.Bold);
+        start.FlatAppearance.BorderColor = Color.FromArgb(65, 198, 178);
+        start.FlatAppearance.MouseOverBackColor = Color.FromArgb(67, 196, 176);
+        stop.ForeColor = Color.FromArgb(218, 164, 170);
+        var note = new Label { Text = "Offene Börsenorders bleiben beim Beenden bestehen.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(132, 149, 169), Location = new Point(22, 197) };
+        Controls.AddRange(new Control[] { logo, title, subtitle, statusPanel, start, open, stop, note });
         start.Enabled = open.Enabled = stop.Enabled = false;
         start.Click += async (sender, args) => await StartConsole();
         stop.Click += async (sender, args) => await StopConsole();
@@ -137,6 +198,8 @@ public sealed class GridbotLauncher : Form
             bool occupied = PortBusy(5173) || PortBusy(5174);
             status.Text = ours ? "Läuft" : occupied ? "Port belegt / Server nicht erkannt" : "Beendet";
             status.ForeColor = ours ? Color.FromArgb(79, 211, 165) : occupied ? Color.FromArgb(245, 161, 161) : Color.FromArgb(144, 161, 181);
+            statusPanel.Indicator = status.ForeColor;
+            statusPanel.Invalidate();
             start.Enabled = !occupied;
             stop.Enabled = ours;
             open.Enabled = ours && PortBusy(5173);
@@ -149,6 +212,8 @@ public sealed class GridbotLauncher : Form
         start.Enabled = stop.Enabled = open.Enabled = false;
         status.Text = message;
         status.ForeColor = Color.FromArgb(144, 161, 181);
+        statusPanel.Indicator = Color.FromArgb(65, 198, 178);
+        statusPanel.Invalidate();
     }
 
     private void OpenBrowser()
