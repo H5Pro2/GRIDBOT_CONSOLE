@@ -71,7 +71,23 @@ API-Server:
 http://127.0.0.1:5174
 ```
 
-Unter Windows kann die Anwendung auch über diese Datei gestartet werden:
+### Windows-Startfenster
+
+`Gridbot Console.exe` im Projektordner öffnet ein kleines Startfenster:
+
+- **Starten** startet die lokalen Server ohne Terminalfenster und öffnet die Browseroberfläche.
+- **Öffnen** zeigt die bereits laufende Console im Browser.
+- **Beenden** stoppt nach Bestätigung die Console kontrolliert. Offene Börsenorders bleiben bestehen.
+
+Die EXE benötigt weiterhin Node.js und die mit `npm install` installierten Projektabhängigkeiten. Sie muss im Projektordner bleiben. Belegte Ports werden nicht übernommen; nur ein Server mit passender Projektkennung kann beendet werden. Startmeldungen stehen in `gridbot-launcher.log`.
+
+Die EXE wird lokal aus dem enthaltenen Quelltext gebaut:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-launcher.ps1
+```
+
+Alternativ bleibt der bisherige Start über die BAT-Datei verfügbar:
 
 ```text
 start-gridbot-menu.bat

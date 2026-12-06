@@ -13,7 +13,7 @@ function startProcess(name, command, args) {
   const child = spawn(command, args, {
     cwd: root,
     stdio: name === 'api' ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
-    windowsHide: false,
+    windowsHide: true,
   })
   children.add(child)
   if (name === 'api') {
@@ -45,7 +45,7 @@ function startVite() {
     console.error('[gridbot] Vite wurde nicht gefunden. Bitte zuerst npm install ausfuehren.')
     process.exit(1)
   }
-  startProcess('web', node, [viteBin, '--host', '127.0.0.1'])
+  startProcess('web', node, [viteBin, '--host', '127.0.0.1', '--strictPort'])
 }
 
 function stopAll() {

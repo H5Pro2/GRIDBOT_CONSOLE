@@ -628,6 +628,13 @@ const dispatch = createShutdownController({
 const server = createServer((request, response) => dispatch(request, response, async () => {
   try {
     const url = new URL(request.url ?? '/', `http://${request.headers.host}`)
+    if (request.method === 'GET' && url.pathname === '/api/health') {
+      sendJson(response, 200, {
+        application: 'Gridbot Console',
+        project: crypto.createHash('sha256').update(process.cwd().toLowerCase()).digest('hex'),
+      })
+      return
+    }
     if (request.method === 'GET' && url.pathname === '/api/store') {
       await handleLoadStore(response)
       return
