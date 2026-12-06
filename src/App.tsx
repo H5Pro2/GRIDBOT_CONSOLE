@@ -604,6 +604,7 @@ function ChartColorPicker({ value, label, onChange, opacity, opacityLabel, onOpa
 function App({ onShutdown }: { onShutdown: () => void }) {
   const [store, setStore] = useState<Store>(() => loadStore())
   const lastServerStoreRef = useRef('')
+  const snapshotRequestRef = useRef(0)
   const [serverStoreLoaded, setServerStoreLoaded] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
   const [setupExchangeId, setSetupExchangeId] = useState(() => store.exchanges[0]?.id ?? 'phemex')
@@ -742,11 +743,13 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       .then((payload) => {
         if (!cancelled) setSecretStatus(payload)
       })
-      .catch(() => undefined)
+      .catch((error) => {
+        if (!cancelled) setSaveNotice(error instanceof Error ? error.message : 'Secret-Status konnte nicht geladen werden.')
+      })
     return () => {
       cancelled = true
     }
-  }, [setupExchange?.id, setupExchange?.name])
+  }, [setupExchange?.id, setupExchange?.name, setupOpen])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -850,6 +853,19 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       return
     }
     try {
+      if (!setupExchange.key.trim() && !setupExchange.secret.trim() && !setupExchange.passphrase.trim()) {
+        const statusResponse = await fetch('/api/phemex/secrets/status')
+        const status = await readJsonResponse<SecretStatus>(statusResponse, 'Secret-Status konnte nicht geladen werden.')
+        setSecretStatus(status)
+        setSaveNotice(status.hasKey && status.hasSecret
+          ? 'API-Key und Secret sind bereits gespeichert. Keine Änderung erforderlich.'
+          : 'Bitte API-Key und Secret eingeben.')
+        return
+      }
+      if (!setupExchange.key.trim() || !setupExchange.secret.trim()) {
+        setSaveNotice('Zum Ersetzen bitte API-Key und Secret gemeinsam eingeben. Gespeicherte Zugangsdaten bleiben unverändert.')
+        return
+      }
       const response = await fetch('/api/phemex/secrets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -874,6 +890,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   }
 
   const refreshSnapshot = async (bot = activeBot, interval = chartInterval) => {
+    const requestId = ++snapshotRequestRef.current
     const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
     if (!exchange) throw new Error('Borse fehlt.')
     if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Diese Abfrage ist aktuell nur fuer Phemex umgesetzt.')
@@ -893,6 +910,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         }),
       })
       const payload = await readJsonResponse<SnapshotResponse>(response, 'Phemex Abfrage fehlgeschlagen.')
+      if (requestId !== snapshotRequestRef.current) return
       setChartCandles(payload.candles ?? [])
       setAccountBalances((current) => ({
         ...current,
@@ -913,6 +931,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       setSpotStatus(payload.balanceError || `Aktualisiert: ${new Date().toLocaleTimeString('de-DE')}`)
       logDebug(payload.balanceError || `Phemex aktualisiert: ${payload.pair ?? bot.symbol}`)
     } catch (error) {
+      if (requestId !== snapshotRequestRef.current) return
       const message = error instanceof Error ? error.message : 'Phemex Abfrage fehlgeschlagen.'
       setSpotStatus(message)
       logDebug(message)
@@ -1046,8 +1065,14 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   const changeChartInterval = (interval: ChartInterval) => {
     setChartInterval(interval)
-    void refreshSnapshot(activeBot, interval)
   }
+
+  useEffect(() => {
+    setChartCandles([])
+    if (!serverStoreLoaded || !activeBot.baseAsset.trim() || !activeBot.quoteAsset.trim()) return
+    void refreshSnapshot(activeBot, chartInterval)
+    return () => { snapshotRequestRef.current += 1 }
+  }, [serverStoreLoaded, activeBot.id, activeBot.baseAsset, activeBot.quoteAsset, activeBot.symbol, activeBot.exchangeId, chartInterval])
 
   useEffect(() => {
     if (!activeBot.running) return
