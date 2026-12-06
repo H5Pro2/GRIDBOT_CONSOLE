@@ -148,8 +148,8 @@ const defaultChartSettings: ChartSettings = {
   sellLineOpacity: 0.65,
   emptyLineColor: '#94a3b8',
   emptyLineOpacity: 0.22,
-  lockedLineColor: '#94a3b8',
-  lockedLineOpacity: 0.36,
+  lockedLineColor: '#f59e0b',
+  lockedLineOpacity: 0.65,
   currentPriceColor: '#22c55e',
   chartTextColor: '#8b949e',
   chartGridColor: '#343a46',
@@ -233,7 +233,7 @@ const copy = {
     buyLine: 'Buy-Linie',
     sellLine: 'Sell-Linie',
     emptyLine: 'Freie Grid-Level',
-    lockedLine: 'Gesperrte Level',
+    lockedLine: 'Gesperrte Kauf-Level',
     currentPrice: 'Aktueller Preis',
     chartGrid: 'Chart-Gitter',
     chartText: 'Chart-Schrift',
@@ -446,6 +446,10 @@ function normalizeOpacity(value: unknown, fallback: number) {
 }
 
 function normalizeChartSettings(settings: Partial<ChartSettings> | undefined): ChartSettings {
+  // Upgrade the former indistinguishable gray defaults; preserve custom colors.
+  const legacyLockedStyle = settings?.emptyLineColor?.toLowerCase() === '#94a3b8'
+    && settings?.lockedLineColor?.toLowerCase() === '#94a3b8'
+    && settings?.lockedLineOpacity === 0.36
   return {
     buyLineColor: normalizeHexColor(settings?.buyLineColor, defaultChartSettings.buyLineColor),
     buyLineOpacity: normalizeOpacity(settings?.buyLineOpacity, defaultChartSettings.buyLineOpacity),
@@ -453,8 +457,8 @@ function normalizeChartSettings(settings: Partial<ChartSettings> | undefined): C
     sellLineOpacity: normalizeOpacity(settings?.sellLineOpacity, defaultChartSettings.sellLineOpacity),
     emptyLineColor: normalizeHexColor(settings?.emptyLineColor, defaultChartSettings.emptyLineColor),
     emptyLineOpacity: normalizeOpacity(settings?.emptyLineOpacity, defaultChartSettings.emptyLineOpacity),
-    lockedLineColor: normalizeHexColor(settings?.lockedLineColor, defaultChartSettings.lockedLineColor),
-    lockedLineOpacity: normalizeOpacity(settings?.lockedLineOpacity, defaultChartSettings.lockedLineOpacity),
+    lockedLineColor: legacyLockedStyle ? defaultChartSettings.lockedLineColor : normalizeHexColor(settings?.lockedLineColor, defaultChartSettings.lockedLineColor),
+    lockedLineOpacity: legacyLockedStyle ? defaultChartSettings.lockedLineOpacity : normalizeOpacity(settings?.lockedLineOpacity, defaultChartSettings.lockedLineOpacity),
     currentPriceColor: normalizeHexColor(settings?.currentPriceColor, defaultChartSettings.currentPriceColor),
     chartTextColor: normalizeHexColor(settings?.chartTextColor, defaultChartSettings.chartTextColor),
     chartGridColor: normalizeHexColor(settings?.chartGridColor, defaultChartSettings.chartGridColor),
