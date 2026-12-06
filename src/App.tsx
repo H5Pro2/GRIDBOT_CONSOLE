@@ -467,7 +467,9 @@ function normalizeChartSettings(settings: Partial<ChartSettings> | undefined): C
 }
 
 async function readJsonResponse<T extends { error?: string }>(response: Response, fallbackMessage: string) {
-  const payload = await response.json().catch(() => undefined) as T | undefined
+  const payload = await response.json().catch(() => {
+    throw new Error('Ungültige Serverantwort. Bitte die Anwendung über die Startoberfläche neu starten und die Seite neu laden.')
+  }) as T | undefined
   if (!response.ok || payload?.error) throw new Error(payload?.error || fallbackMessage)
   return (payload ?? {}) as T
 }
@@ -1094,14 +1096,21 @@ function App({ onShutdown }: { onShutdown: () => void }) {
           knownOrders: activeBot.orders ?? [] }),
       })
       const payload = await readJsonResponse<{ error?: string; openOrders: GridOrder[]; balances: { base: number; quote: number }; message: string }>(response, 'Zurücksetzen fehlgeschlagen.')
+      if (!Array.isArray(payload.openOrders) || !payload.balances
+        || !Number.isFinite(payload.balances.base) || !Number.isFinite(payload.balances.quote)
+        || typeof payload.message !== 'string'
+        || payload.openOrders.some(order => !order || !['buy', 'sell'].includes(order.side) || !Number.isFinite(order.price))) {
+        throw new Error('Zurücksetzen nicht bestätigt: unvollständige Serverantwort. Der bisherige Zustand bleibt erhalten.')
+      }
+      const summary = {
+        orders: payload.openOrders.length, buyOrders: payload.openOrders.filter(o => o.side === 'buy').length,
+        sellOrders: payload.openOrders.filter(o => o.side === 'sell').length, blocked: 0,
+      }
       setGridOrders(current => ({ ...current, [activeBot.id]: payload.openOrders }))
       setAccountBalances(current => ({ ...current, [activeBot.id]: payload.balances }))
       setBalanceErrors(current => ({ ...current, [activeBot.id]: '' }))
       updateBot({ orders: payload.openOrders, balances: payload.balances, balanceError: '' })
-      setCreateGridSummaries(current => ({ ...current, [activeBot.id]: {
-        orders: payload.openOrders.length, buyOrders: payload.openOrders.filter(o => o.side === 'buy').length,
-        sellOrders: payload.openOrders.filter(o => o.side === 'sell').length, blocked: 0,
-      } }))
+      setCreateGridSummaries(current => ({ ...current, [activeBot.id]: summary }))
       setReconcileNotice(payload.message)
       logDebug(payload.message)
     } catch (error) {

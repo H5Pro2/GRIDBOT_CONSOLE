@@ -677,6 +677,10 @@ const server = createServer((request, response) => dispatch(request, response, a
       })
       return
     }
+    if (url.pathname.startsWith('/api/')) {
+      sendJson(response, 404, { error: 'API-Endpunkt nicht gefunden. Bitte die Anwendung neu starten.' })
+      return
+    }
     await serveStatic(request, response)
   } catch (error) {
     logServerError(`[request] ${request.method || 'UNKNOWN'} ${request.url || '/'}`, error)

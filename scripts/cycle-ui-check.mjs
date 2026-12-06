@@ -29,6 +29,7 @@ try {
   let snapshots = 0, monitors = 0, secretWrites = 0, holdSnapshot = false, releaseSnapshot
   let holdMonitor = false, releaseMonitor
   let reconciles = 0
+  let resetReply = 'html'
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     let data = {}
@@ -48,6 +49,8 @@ try {
       data = { openOrders: [], balances: { base: 0.1, quote: 20 } }
     } else if (path === '/api/phemex/reset-state') {
       reconciles++
+      if (resetReply === 'html') return route.fulfill({ contentType: 'text/html', body: '<html>Old backend</html>' })
+      if (resetReply === 'empty') return route.fulfill({ contentType: 'application/json', body: '{}' })
       data = { openOrders: [], balances: { base: 0.1, quote: 20 }, message: 'Zustand zurückgesetzt' }
     } else throw new Error(`Unexpected API request: ${path}`)
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
@@ -89,8 +92,18 @@ try {
   assert.equal(reconciles, 0)
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Zustand zurücksetzen', exact: true }).click()
+  await page.getByText('Ungültige Serverantwort. Bitte die Anwendung über die Startoberfläche neu starten und die Seite neu laden.', { exact: true }).waitFor()
+  assert.deepEqual(errors, [], 'HTML response must not crash the app')
+  resetReply = 'empty'
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Zustand zurücksetzen', exact: true }).click()
+  await page.getByText('Zurücksetzen nicht bestätigt: unvollständige Serverantwort. Der bisherige Zustand bleibt erhalten.', { exact: true }).waitFor()
+  assert.deepEqual(errors, [], 'Missing fields must not crash state updaters')
+  resetReply = 'valid'
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Zustand zurücksetzen', exact: true }).click()
   await page.getByText('Zustand zurückgesetzt', { exact: true }).waitFor()
-  assert.equal(reconciles, 1)
+  assert.equal(reconciles, 3)
   assert.equal(monitors, 0, 'Reconciliation must use the read-only path')
   holdSnapshot = true
   await page.getByRole('button', { name: 'Start', exact: true }).click()
