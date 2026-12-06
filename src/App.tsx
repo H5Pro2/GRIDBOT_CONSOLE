@@ -1079,26 +1079,33 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   const reconcileBotState = async () => {
     if (reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)) return
+    if (!window.confirm(language === 'en'
+      ? 'Reset this bot’s internal state? All old locks and buy/sell associations will be discarded, including unsold purchase associations. Open exchange orders and balances remain unchanged.'
+      : 'Internen Zustand dieses Bots zurücksetzen? Alle alten Sperren und Kauf-/Verkaufszuordnungen werden verworfen, auch für noch unverkaufte Käufe. Offene Börsenorders und Guthaben bleiben unverändert.')) return
     setReconciling(true)
     setReconcileNotice('')
     try {
       if (store.exchanges.find(e => e.id === activeBot.exchangeId)?.name.toLowerCase() !== 'phemex') throw new Error('Abgleich ist nur für Phemex verfügbar.')
-      const response = await fetch('/api/phemex/reconcile-state', {
+      const response = await fetch('/api/phemex/reset-state', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ botId: activeBot.id, symbol: activeBot.symbol,
           baseAsset: activeBot.baseAsset, quoteAsset: activeBot.quoteAsset,
           lower: activeBot.lower, upper: activeBot.upper, grids: activeBot.grids,
           knownOrders: activeBot.orders ?? [] }),
       })
-      const payload = await readJsonResponse<{ error?: string; openOrders: GridOrder[]; balances: { base: number; quote: number }; message: string }>(response, 'Abgleich fehlgeschlagen.')
+      const payload = await readJsonResponse<{ error?: string; openOrders: GridOrder[]; balances: { base: number; quote: number }; message: string }>(response, 'Zurücksetzen fehlgeschlagen.')
       setGridOrders(current => ({ ...current, [activeBot.id]: payload.openOrders }))
       setAccountBalances(current => ({ ...current, [activeBot.id]: payload.balances }))
       setBalanceErrors(current => ({ ...current, [activeBot.id]: '' }))
       updateBot({ orders: payload.openOrders, balances: payload.balances, balanceError: '' })
+      setCreateGridSummaries(current => ({ ...current, [activeBot.id]: {
+        orders: payload.openOrders.length, buyOrders: payload.openOrders.filter(o => o.side === 'buy').length,
+        sellOrders: payload.openOrders.filter(o => o.side === 'sell').length, blocked: 0,
+      } }))
       setReconcileNotice(payload.message)
       logDebug(payload.message)
     } catch (error) {
-      setReconcileNotice(error instanceof Error ? error.message : 'Abgleich fehlgeschlagen.')
+      setReconcileNotice(error instanceof Error ? error.message : 'Zurücksetzen fehlgeschlagen.')
     } finally { setReconciling(false) }
   }
 
@@ -1273,9 +1280,9 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                 }}>{text.stop}</button>
               </div>
               <button className="reconcile-button" type="button" disabled={reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)} onClick={() => { void reconcileBotState() }}>
-                {reconciling ? (language === 'en' ? 'Reconciling…' : 'Wird abgeglichen …') : (language === 'en' ? 'Reconcile states' : 'Zustände abgleichen')}
+                {reconciling ? (language === 'en' ? 'Resetting…' : 'Wird zurückgesetzt …') : (language === 'en' ? 'Reset state' : 'Zustand zurücksetzen')}
               </button>
-              <small>{language === 'en' ? 'While stopped: clears confirmed completed states. No orders are placed or canceled.' : 'Bei gestopptem Bot: erledigte Zustände zurücksetzen. Keine Orders werden erstellt oder gelöscht.'}</small>
+              <small>{language === 'en' ? 'While stopped: discards internal locks and old associations. Exchange orders remain unchanged.' : 'Bei gestopptem Bot: interne Sperren und alte Zuordnungen löschen. Börsenorders bleiben bestehen.'}</small>
               {reconcileNotice && <div className="action-notice" role="status">{reconcileNotice}</div>}
               <label>{text.gridLower}<NumericInput value={activeBot.lower} min={0} onValue={(value) => updateBot({ lower: value })} /></label>
               <label>{text.gridUpper}<NumericInput value={activeBot.upper} min={0} onValue={(value) => updateBot({ upper: value })} /></label>

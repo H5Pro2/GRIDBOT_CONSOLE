@@ -3,7 +3,7 @@ import { filledSize } from './orderSizeReconciliation.mjs'
 // Reconcile bookkeeping only. Deliberately has no order creation/cancellation dependency.
 export function createStateReconciler({ journal, replacementJournal, loadPhemexOpenOrders, loadPhemexOrderById,
   loadPhemexBalance, loadPhemexLastPrice }) {
-  return async function reconcile({ key, secret, symbol, botId, baseAsset, quoteAsset, lower, upper, grids, knownOrders = [] }) {
+  return async function reconcile({ key, secret, symbol, botId, baseAsset, quoteAsset, lower, upper, grids, knownOrders = [], reset = false }) {
     if (!key || !secret || !botId || !symbol || !baseAsset || !quoteAsset) throw new Error('Bot, Handelspaar oder Zugangsdaten fehlen.')
     if (!Number.isFinite(lower) || !Number.isFinite(upper) || upper <= lower || !Number.isInteger(grids) || grids < 2 || grids > 200) throw new Error('Grid-Bereich ist ungültig.')
     const account = `${key}:${symbol}:${botId}`
@@ -13,13 +13,20 @@ export function createStateReconciler({ journal, replacementJournal, loadPhemexO
     const known = state?.orders ?? knownOrders
     const auth = { key, secret, symbol }
     const [allOpen, base, quote, livePrice] = await Promise.all([
-      loadPhemexOpenOrders(auth), loadPhemexBalance({ ...auth, currency: baseAsset }),
+      loadPhemexOpenOrders({ ...auth, includeRecent: !reset }), loadPhemexBalance({ ...auth, currency: baseAsset }),
       loadPhemexBalance({ ...auth, currency: quoteAsset }), loadPhemexLastPrice({ symbol }),
     ])
     const levels = Array.from({ length: grids + 1 }, (_, i) => Number((lower + (upper - lower) * i / grids).toFixed(8)))
     const open = allOpen.filter(o => String(o.clientOrderId || '').startsWith('gb2-')
       || known.some(k => k.orderId && k.orderId === o.orderId)
       || levels.some(p => Math.abs(p - o.price) < 0.0001))
+    if (reset) {
+      // Explicit reset discards cycle associations, not exchange orders or asset balances.
+      const current = open.map(({ status, lockedBySellPrice, lockedBySellOrderId, sourceBuyPrice, sourceBuyOrderId, ...order }) => order)
+      await journal.save(account, { orders: current, pending: null })
+      return { openOrders: current, balances: { base, quote }, livePrice,
+        message: `Zustand zurückgesetzt: alte Sperren und Zuordnungen gelöscht; ${current.length} offene Börsenorders übernommen. Keine Börsenorder verändert.` }
+    }
     const histories = new Map()
     const history = async (id, side) => {
       if (!id) return null

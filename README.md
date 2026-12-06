@@ -71,11 +71,11 @@ API-Server:
 http://127.0.0.1:5174
 ```
 
-### Grid-Bereich und Zustandsabgleich
+### Grid-Bereich und Zurücksetzen
 
 Im Chart lässt sich der Grid-Bereich per Rechtsklick festlegen: **Als Grid unten setzen** beziehungsweise **Als Grid oben setzen** übernehmen den Preis ins Grid-Menü. Die Grenzen sind beschriftet und blau beziehungsweise violett markiert. Diese Auswahl ist bei gestopptem Bot verfügbar und erstellt keine Orders; Anzahl und Asset-Menge werden weiterhin im Grid-Menü eingestellt.
 
-**Zustände abgleichen** im Grid-Menü liest bei gestopptem Bot die offenen Orders, Ausführungen und Guthaben neu ein. Bestätigt erledigte Einträge werden entfernt. Ungeklärte Zustände bleiben erhalten; laufende Orderübermittlungen oder Größenanpassungen verhindern das Zurücksetzen. Der Abgleich erstellt und löscht keine Börsenorders.
+**Zustand zurücksetzen** im Grid-Menü verwirft nach Bestätigung die internen Sperren und alten Kauf-/Verkaufszuordnungen des gestoppten Bots, auch für noch unverkaufte Käufe. Anschließend enthält der Bot nur noch die aktuell von der Börse gemeldeten offenen Orders. Sind keine offen, ist seine Orderliste leer. Offene Börsenorders und Guthaben bleiben unverändert. Ungeklärte Orderübermittlungen oder noch laufende Größenanpassungen verhindern das Zurücksetzen, bis diese Vorgänge geklärt sind.
 
 ### Windows-Startfenster
 

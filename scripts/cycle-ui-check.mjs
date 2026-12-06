@@ -46,9 +46,9 @@ try {
       monitors++
       if (holdMonitor) await new Promise(resolve => { releaseMonitor = resolve })
       data = { openOrders: [], balances: { base: 0.1, quote: 20 } }
-    } else if (path === '/api/phemex/reconcile-state') {
+    } else if (path === '/api/phemex/reset-state') {
       reconciles++
-      data = { openOrders: [], balances: { base: 0.1, quote: 20 }, message: 'Abgleich erfolgreich' }
+      data = { openOrders: [], balances: { base: 0.1, quote: 20 }, message: 'Zustand zurückgesetzt' }
     } else throw new Error(`Unexpected API request: ${path}`)
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
   })
@@ -84,8 +84,12 @@ try {
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('.chart-context-menu').count(), 0)
   await page.locator('.mechanics-toggle').click()
-  await page.getByRole('button', { name: 'Zustände abgleichen', exact: true }).click()
-  await page.getByText('Abgleich erfolgreich', { exact: true }).waitFor()
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.getByRole('button', { name: 'Zustand zurücksetzen', exact: true }).click()
+  assert.equal(reconciles, 0)
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Zustand zurücksetzen', exact: true }).click()
+  await page.getByText('Zustand zurückgesetzt', { exact: true }).waitFor()
   assert.equal(reconciles, 1)
   assert.equal(monitors, 0, 'Reconciliation must use the read-only path')
   holdSnapshot = true

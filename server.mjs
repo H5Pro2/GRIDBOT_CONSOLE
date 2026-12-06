@@ -445,11 +445,11 @@ function normalizeOpenSpotOrder(row) {
   }
 }
 
-async function loadPhemexOpenOrders({ key, secret, symbol }) {
+async function loadPhemexOpenOrders({ key, secret, symbol, includeRecent = true }) {
   const query = symbol ? `symbol=${encodeURIComponent(symbol)}` : ''
   const payload = await signedPhemexFetch({ method: 'GET', path: '/spot/orders', query, key, secret })
   const openOrders = normalizeRows(payload.data).map(normalizeOpenSpotOrder).filter((order) => order.price > 0 && order.side)
-  return mergeRecentSubmittedOrders(symbol, openOrders)
+  return includeRecent ? mergeRecentSubmittedOrders(symbol, openOrders) : openOrders
 }
 
 async function loadPhemexOrderById({ key, secret, symbol, orderId, clientOrderId }) {
@@ -669,10 +669,10 @@ const server = createServer((request, response) => dispatch(request, response, a
       await withPhemexOperationLock(buildPhemexOperationKey(body), () => handlePhemexMonitor(request, response))
       return
     }
-    if (request.method === 'POST' && url.pathname === '/api/phemex/reconcile-state') {
+    if (request.method === 'POST' && url.pathname === '/api/phemex/reset-state') {
       const body = await readRequestJson(request)
       await withPhemexOperationLock(buildPhemexOperationKey(body), async () => {
-        const result = await reconcileState({ ...body, symbol: toPhemexSpotSymbol(body.symbol) })
+        const result = await reconcileState({ ...body, symbol: toPhemexSpotSymbol(body.symbol), reset: true })
         sendJson(response, 200, result)
       })
       return
