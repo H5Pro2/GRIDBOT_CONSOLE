@@ -608,6 +608,19 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const [setupOpen, setSetupOpen] = useState(false)
   const [setupExchangeId, setSetupExchangeId] = useState(() => store.exchanges[0]?.id ?? 'phemex')
   const [mechanicsOpen, setMechanicsOpen] = useState(true)
+  const mechanicsPanelRef = useRef<HTMLDivElement>(null)
+  const mechanicsToggleRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!mechanicsOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return
+      if (mechanicsPanelRef.current?.contains(event.target) || mechanicsToggleRef.current?.contains(event.target)) return
+      setMechanicsOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick, true)
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick, true)
+  }, [mechanicsOpen])
   const [debugOpen, setDebugOpen] = useState(false)
   const [chartSetupOpen, setChartSetupOpen] = useState(false)
   const [orderPlanOpen, setOrderPlanOpen] = useState(false)
@@ -1159,11 +1172,11 @@ function App({ onShutdown }: { onShutdown: () => void }) {
               />
             </div>
 
-            <button className="mechanics-toggle" type="button" onClick={() => setMechanicsOpen((open) => !open)} aria-label={mechanicsOpen ? text.collapseMechanic : text.expandMechanic} title={mechanicsOpen ? text.collapse : text.expand}>
+            <button ref={mechanicsToggleRef} className="mechanics-toggle" type="button" onClick={() => setMechanicsOpen((open) => !open)} aria-expanded={mechanicsOpen} aria-label={mechanicsOpen ? text.collapseMechanic : text.expandMechanic} title={mechanicsOpen ? text.collapse : text.expand}>
               {mechanicsOpen ? '›' : '‹'}
             </button>
 
-            <div className="grid-settings">
+            <div ref={mechanicsPanelRef} className="grid-settings">
               <div className="section-head">
                 <h2>{text.gridMechanic}</h2>
                 <span className={`bot-status ${activeBot.running ? 'active' : ''}`}>{text.botActive}</span>
