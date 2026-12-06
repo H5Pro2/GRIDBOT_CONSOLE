@@ -605,6 +605,9 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const [store, setStore] = useState<Store>(() => loadStore())
   const lastServerStoreRef = useRef('')
   const snapshotRequestRef = useRef(0)
+  const cyclesInFlightRef = useRef(new Set<string>())
+  const currentStoreRef = useRef(store)
+  useEffect(() => { currentStoreRef.current = store }, [store])
   const [serverStoreLoaded, setServerStoreLoaded] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
   const [setupExchangeId, setSetupExchangeId] = useState(() => store.exchanges[0]?.id ?? 'phemex')
@@ -635,7 +638,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const [balanceErrors, setBalanceErrors] = useState<Record<string, string>>({})
   const [createGridSummaries, setCreateGridSummaries] = useState<Record<string, CreateGridSummary>>({})
   const [gridOrders, setGridOrders] = useState<Record<string, GridOrder[]>>({})
-  const [nowMs, setNowMs] = useState(Date.now())
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const activeBot = store.bots.find((bot) => bot.id === store.activeBotId) ?? store.bots[0]
   const setupExchange = store.exchanges.find((exchange) => exchange.id === setupExchangeId) ?? store.exchanges[0]
   const language = normalizeLanguage(store.language)
@@ -891,12 +894,12 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   const refreshSnapshot = async (bot = activeBot, interval = chartInterval) => {
     const requestId = ++snapshotRequestRef.current
-    const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
-    if (!exchange) throw new Error('Borse fehlt.')
-    if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Diese Abfrage ist aktuell nur fuer Phemex umgesetzt.')
-    if (!bot.baseAsset.trim() || !bot.quoteAsset.trim()) throw new Error('Asset und Quote eintragen.')
-    setSpotStatus('Lade Phemex Daten')
     try {
+      const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
+      if (!exchange) throw new Error('Börse fehlt.')
+      if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Diese Abfrage ist aktuell nur für Phemex umgesetzt.')
+      if (!bot.baseAsset.trim() || !bot.quoteAsset.trim()) throw new Error('Asset und Quote eintragen.')
+      setSpotStatus('Lade Phemex Daten')
       const response = await fetch('/api/phemex/snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -920,11 +923,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         ...current,
         [bot.id]: payload.balanceError ?? '',
       }))
-      const lastRunAt = Date.now()
       const balances = payload.balances ?? { base: 0, quote: 0 }
       updateBot({
-        lastRunAt,
-        nextRunAt: lastRunAt + bot.pollIntervalSeconds * 1000,
         balances,
         balanceError: payload.balanceError ?? '',
       })
@@ -939,11 +939,11 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   }
 
   const createGrid = async (bot = activeBot) => {
-    const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
-    if (!exchange) throw new Error('Borse fehlt.')
-    if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Grid erstellen ist aktuell nur fuer Phemex umgesetzt.')
-    setSpotStatus('Grid wird erstellt')
     try {
+      const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
+      if (!exchange) throw new Error('Börse fehlt.')
+      if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Grid erstellen ist aktuell nur für Phemex umgesetzt.')
+      setSpotStatus('Grid wird erstellt')
       const response = await fetch('/api/phemex/create-grid', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -993,10 +993,10 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   }
 
   const monitorGrid = async (bot = activeBot) => {
-    const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
-    if (!exchange) throw new Error('Borse fehlt.')
-    if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Überwachung ist aktuell nur fuer Phemex umgesetzt.')
     try {
+      const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
+      if (!exchange) throw new Error('Börse fehlt.')
+      if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Überwachung ist aktuell nur für Phemex umgesetzt.')
       const response = await fetch('/api/phemex/monitor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1059,8 +1059,16 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   }
 
   const runBotCycle = async (bot = activeBot) => {
-    await refreshSnapshot(bot)
-    await monitorGrid(bot)
+    if (cyclesInFlightRef.current.has(bot.id)) return
+    cyclesInFlightRef.current.add(bot.id)
+    try {
+      await refreshSnapshot(bot)
+      const currentBot = currentStoreRef.current.bots.find((item) => item.id === bot.id)
+      if (!currentBot?.running) return
+      await monitorGrid(currentBot)
+    } finally {
+      cyclesInFlightRef.current.delete(bot.id)
+    }
   }
 
   const changeChartInterval = (interval: ChartInterval) => {
@@ -1076,6 +1084,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   useEffect(() => {
     if (!activeBot.running) return
+    if (cyclesInFlightRef.current.has(activeBot.id)) return
     if (!activeBot.nextRunAt || activeBot.nextRunAt > nowMs) return
     const lastRunAt = Date.now()
     updateBot({

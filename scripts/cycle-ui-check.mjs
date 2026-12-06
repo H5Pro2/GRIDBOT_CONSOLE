@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { join, extname } from 'node:path'
+import { createRequire } from 'node:module'
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+// Every API is intercepted. This test never contacts an exchange or writes runtime files.
+const server = createServer(async (req, res) => {
+  try {
+    const path = req.url === '/' ? '/index.html' : new URL(req.url, 'http://localhost').pathname
+    const file = await readFile(join(process.cwd(), 'dist', path))
+    res.setHeader('Content-Type', { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[extname(path)] || 'application/octet-stream')
+    res.end(file)
+  } catch { res.writeHead(404); res.end() }
+})
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+let browser
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const page = await browser.newPage()
+  let store = { language: 'de', activeBotId: 'test', exchanges: [], bots: [{
+    id: 'test', name: 'Cycle test', exchangeId: 'phemex', symbol: 'SOLUSDT',
+    baseAsset: 'SOL', quoteAsset: 'USDT', lower: 80, upper: 110, grids: 40,
+    orderSize: 0.1, pollIntervalSeconds: 3, running: false, created: true,
+  }] }
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  let snapshots = 0, monitors = 0, secretWrites = 0, holdSnapshot = false, releaseSnapshot
+  let holdMonitor = false, releaseMonitor
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    let data = {}
+    if (path === '/api/store') {
+      if (route.request().method() === 'POST') store = route.request().postDataJSON()
+      else data = store
+    } else if (path === '/api/phemex/secrets/status') {
+      data = { hasKey: true, hasSecret: true, hasPassphrase: false }
+    } else if (path === '/api/phemex/secrets') secretWrites++
+    else if (path === '/api/phemex/snapshot') {
+      snapshots++
+      if (holdSnapshot) await new Promise(resolve => { releaseSnapshot = resolve })
+      data = { candles: [{ time: 1700000000, open: 100, high: 102, low: 99, close: 101 }], balances: { base: 0.1, quote: 20 } }
+    } else if (path === '/api/phemex/monitor') {
+      monitors++
+      if (holdMonitor) await new Promise(resolve => { releaseMonitor = resolve })
+      data = { openOrders: [], balances: { base: 0.1, quote: 20 } }
+    } else throw new Error(`Unexpected API request: ${path}`)
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
+  })
+  const waitUntil = async predicate => {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return
+      await page.waitForTimeout(50)
+    }
+    assert.fail('Timed out waiting for request')
+  }
+  await page.goto(`http://127.0.0.1:${server.address().port}/`)
+  await waitUntil(() => snapshots === 1)
+  await page.waitForTimeout(200)
+  assert.equal(monitors, 0, 'Stopped bot must not trade')
+  assert.equal(store.bots[0].nextRunAt, undefined, 'Chart fetch must not schedule trading')
+  await page.locator('button[title="Setup"]').click()
+  await page.locator('.save-secret').click()
+  await page.getByText('API-Key und Secret sind bereits gespeichert. Keine Änderung erforderlich.', { exact: true }).waitFor()
+  assert.equal(secretWrites, 0)
+  await page.locator('.setup-drawer .icon-button').click()
+  await page.locator('.mechanics-toggle').click()
+  holdSnapshot = true
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await waitUntil(() => releaseSnapshot)
+  await page.getByRole('button', { name: 'Stopp', exact: true }).click()
+  holdSnapshot = false
+  releaseSnapshot()
+  await page.waitForTimeout(300)
+  assert.equal(monitors, 0, 'Stop during snapshot must prevent the later monitor call')
+  holdMonitor = true
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await waitUntil(() => monitors === 1)
+  const count = snapshots
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await page.waitForTimeout(4200)
+  assert.equal(monitors, 1, 'Slow monitor must not overlap another cycle')
+  assert.equal(snapshots, count, 'Repeated Start and elapsed timer must not enqueue cycles')
+  await page.getByRole('button', { name: 'Stopp', exact: true }).click()
+  holdMonitor = false
+  releaseMonitor()
+  await page.waitForTimeout(300)
+  await page.locator('.form-grid select').selectOption('binance')
+  await page.waitForTimeout(200)
+  assert.deepEqual(errors, [], 'Unsupported exchange must not throw an unhandled error')
+  console.log('Cycle UI checks passed: stopped chart, saved credentials, stop race, single-flight, unsupported exchange.')
+} finally {
+  await browser?.close()
+  await new Promise(resolve => server.close(resolve))
+}
