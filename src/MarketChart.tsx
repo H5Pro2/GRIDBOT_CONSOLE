@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   CandlestickSeries,
   LineStyle,
@@ -27,6 +28,9 @@ type MarketChartProps = {
   interval: ChartInterval
   onInterval: (interval: ChartInterval) => void
   settings: ChartSettings
+  running: boolean
+  language: 'de' | 'en'
+  onBoundary: (side: 'lower' | 'upper', price: number) => void
 }
 
 export type ChartOrderLine = {
@@ -72,12 +76,17 @@ function formatPriceLevel(price: number) {
 
 export function MarketChart({
   symbol,
+  lower,
+  upper,
   gridLevels,
   orderLines,
   candles,
   interval,
   onInterval,
   settings,
+  running,
+  language,
+  onBoundary,
 }: MarketChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -89,6 +98,42 @@ export function MarketChart({
   const [autoFocus, setAutoFocus] = useState(false)
   const dataKeyRef = useRef('')
   const previousCandlesRef = useRef<Candle[]>([])
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [context, setContext] = useState<{ x: number; y: number; price: number } | null>(null)
+  const english = language === 'en'
+
+  useEffect(() => {
+    if (!context) return
+    menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setContext(null)
+    }
+    const close = () => setContext(null)
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+    document.addEventListener('pointerdown', closeOutside, true)
+    document.addEventListener('keydown', escape)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true)
+      document.removeEventListener('keydown', escape)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [context])
+
+  const openGridMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const bounds = containerRef.current?.getBoundingClientRect()
+    const pane = chartRef.current?.paneSize()
+    if (!bounds || !pane || !seriesRef.current || !candles.length) return
+    const x = event.clientX - bounds.left
+    const y = event.clientY - bounds.top
+    if (x < 0 || x > pane.width || y < 0 || y > pane.height) return
+    event.preventDefault()
+    const price = seriesRef.current.coordinateToPrice(y)
+    if (price === null || !Number.isFinite(price) || price <= 0) return
+    setContext({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 238)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 190)), price: Number(price.toFixed(8)) })
+  }
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -268,7 +313,13 @@ export function MarketChart({
         title: settings.showPriceLevels ? formatPriceLevel(price) : '',
       })
     })
-  }, [visibleGridLevels, orderLineByPrice, settings])
+    for (const line of [
+      { price: lower, color: '#38bdf8', title: english ? 'Grid lower' : 'Grid unten' },
+      { price: upper, color: '#a78bfa', title: english ? 'Grid upper' : 'Grid oben' },
+    ]) {
+      if (Number.isFinite(line.price) && line.price > 0) gridLineRefs.current.push(seriesRef.current.createPriceLine({ ...line, lineStyle: LineStyle.Dotted, lineWidth: 2, axisLabelVisible: true }))
+    }
+  }, [visibleGridLevels, orderLineByPrice, settings, lower, upper, english])
 
   const zoom = (direction: 'in' | 'out') => {
     const timeScale = chartRef.current?.timeScale()
@@ -386,11 +437,19 @@ export function MarketChart({
       <div
         className={`chart-canvas ${draggingPrice ? 'dragging' : ''}`}
         ref={containerRef}
+        onContextMenu={openGridMenu}
         onPointerDown={startPriceDrag}
         onPointerMove={movePriceDrag}
         onPointerUp={stopPriceDrag}
         onPointerCancel={stopPriceDrag}
       />
+      {context && createPortal(
+        <div ref={menuRef} className="chart-context-menu" role="dialog" aria-label={english ? 'Grid range' : 'Grid-Bereich'} style={{ left: context.x, top: context.y }}>
+          <strong>{context.price.toLocaleString(english ? 'en-US' : 'de-DE', { maximumFractionDigits: 8 })}</strong>
+          <button type="button" disabled={running || (upper > 0 && context.price >= upper)} onClick={() => { onBoundary('lower', context.price); setContext(null) }}>{english ? 'Set grid lower' : 'Als Grid unten setzen'}</button>
+          <button type="button" disabled={running || context.price <= lower} onClick={() => { onBoundary('upper', context.price); setContext(null) }}>{english ? 'Set grid upper' : 'Als Grid oben setzen'}</button>
+          <small>{running ? (english ? 'Stop the bot before changing its range.' : 'Zum Ändern den Bot zuerst stoppen.') : (english ? 'Lower must be below upper. No orders are placed.' : 'Unten muss unter oben liegen. Es werden keine Orders gesetzt.')}</small>
+        </div>, document.body)}
       <div
         className="price-band"
         onPointerDown={startPriceScaleDrag}

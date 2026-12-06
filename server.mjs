@@ -6,6 +6,7 @@ import { createPhemexCreateGridHandler } from './server/phemexCreateGrid.mjs'
 import { createPhemexMonitorHandler } from './server/phemexMonitor.mjs'
 import { createOrderSizeReconciler, createReplacementJournal } from './server/orderSizeReconciliation.mjs'
 import { createShutdownController } from './server/shutdown.mjs'
+import { createStateReconciler } from './server/reconcileState.mjs'
 
 const port = Number(process.env.PORT || 5174)
 const candleLimit = 200
@@ -532,6 +533,9 @@ const reconcileOrderSizes = createOrderSizeReconciler({
 })
 
 const monitorJournal = createReplacementJournal(join(process.cwd(), 'data', 'monitor-state'))
+const reconcileState = createStateReconciler({ journal: monitorJournal, loadPhemexOpenOrders,
+  replacementJournal: createReplacementJournal(join(process.cwd(), 'data', 'order-size-replacements')),
+  loadPhemexOrderById, loadPhemexBalance, loadPhemexLastPrice })
 
 const handlePhemexCreateGrid = createPhemexCreateGridHandler({
   monitorJournal,
@@ -663,6 +667,14 @@ const server = createServer((request, response) => dispatch(request, response, a
     if (request.method === 'POST' && url.pathname === '/api/phemex/monitor') {
       const body = await readRequestJson(request)
       await withPhemexOperationLock(buildPhemexOperationKey(body), () => handlePhemexMonitor(request, response))
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/phemex/reconcile-state') {
+      const body = await readRequestJson(request)
+      await withPhemexOperationLock(buildPhemexOperationKey(body), async () => {
+        const result = await reconcileState({ ...body, symbol: toPhemexSpotSymbol(body.symbol) })
+        sendJson(response, 200, result)
+      })
       return
     }
     await serveStatic(request, response)

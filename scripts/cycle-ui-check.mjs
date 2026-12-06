@@ -28,6 +28,7 @@ try {
   page.on('pageerror', e => errors.push(e.message))
   let snapshots = 0, monitors = 0, secretWrites = 0, holdSnapshot = false, releaseSnapshot
   let holdMonitor = false, releaseMonitor
+  let reconciles = 0
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     let data = {}
@@ -45,6 +46,9 @@ try {
       monitors++
       if (holdMonitor) await new Promise(resolve => { releaseMonitor = resolve })
       data = { openOrders: [], balances: { base: 0.1, quote: 20 } }
+    } else if (path === '/api/phemex/reconcile-state') {
+      reconciles++
+      data = { openOrders: [], balances: { base: 0.1, quote: 20 }, message: 'Abgleich erfolgreich' }
     } else throw new Error(`Unexpected API request: ${path}`)
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
   })
@@ -65,7 +69,25 @@ try {
   await page.getByText('API-Key und Secret sind bereits gespeichert. Keine Änderung erforderlich.', { exact: true }).waitFor()
   assert.equal(secretWrites, 0)
   await page.locator('.setup-drawer .icon-button').click()
+  const canvas = page.locator('.chart-canvas')
+  await canvas.click({ button: 'right', position: { x: 100, y: 240 } })
+  await page.getByRole('button', { name: 'Als Grid unten setzen', exact: true }).click()
+  await waitUntil(() => store.bots[0].lower !== 80)
+  const lower = store.bots[0].lower
+  assert.ok(lower > 0 && lower < store.bots[0].upper)
+  await canvas.click({ button: 'right', position: { x: 100, y: 100 } })
+  await page.getByRole('button', { name: 'Als Grid oben setzen', exact: true }).click()
+  await waitUntil(() => store.bots[0].upper !== 110)
+  assert.ok(store.bots[0].upper > lower)
+  assert.equal(monitors, 0, 'Selecting boundaries must never trade')
+  await canvas.click({ button: 'right', position: { x: 100, y: 150 } })
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.chart-context-menu').count(), 0)
   await page.locator('.mechanics-toggle').click()
+  await page.getByRole('button', { name: 'Zustände abgleichen', exact: true }).click()
+  await page.getByText('Abgleich erfolgreich', { exact: true }).waitFor()
+  assert.equal(reconciles, 1)
+  assert.equal(monitors, 0, 'Reconciliation must use the read-only path')
   holdSnapshot = true
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await waitUntil(() => releaseSnapshot)

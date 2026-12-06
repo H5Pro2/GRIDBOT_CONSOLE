@@ -616,6 +616,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const [setupOpen, setSetupOpen] = useState(false)
   const [setupExchangeId, setSetupExchangeId] = useState(() => store.exchanges[0]?.id ?? 'phemex')
   const [mechanicsOpen, setMechanicsOpen] = useState(true)
+  const [reconciling, setReconciling] = useState(false)
+  const [reconcileNotice, setReconcileNotice] = useState('')
   const mechanicsPanelRef = useRef<HTMLDivElement>(null)
   const mechanicsToggleRef = useRef<HTMLButtonElement>(null)
 
@@ -1075,6 +1077,31 @@ function App({ onShutdown }: { onShutdown: () => void }) {
     }
   }
 
+  const reconcileBotState = async () => {
+    if (reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)) return
+    setReconciling(true)
+    setReconcileNotice('')
+    try {
+      if (store.exchanges.find(e => e.id === activeBot.exchangeId)?.name.toLowerCase() !== 'phemex') throw new Error('Abgleich ist nur für Phemex verfügbar.')
+      const response = await fetch('/api/phemex/reconcile-state', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botId: activeBot.id, symbol: activeBot.symbol,
+          baseAsset: activeBot.baseAsset, quoteAsset: activeBot.quoteAsset,
+          lower: activeBot.lower, upper: activeBot.upper, grids: activeBot.grids,
+          knownOrders: activeBot.orders ?? [] }),
+      })
+      const payload = await readJsonResponse<{ error?: string; openOrders: GridOrder[]; balances: { base: number; quote: number }; message: string }>(response, 'Abgleich fehlgeschlagen.')
+      setGridOrders(current => ({ ...current, [activeBot.id]: payload.openOrders }))
+      setAccountBalances(current => ({ ...current, [activeBot.id]: payload.balances }))
+      setBalanceErrors(current => ({ ...current, [activeBot.id]: '' }))
+      updateBot({ orders: payload.openOrders, balances: payload.balances, balanceError: '' })
+      setReconcileNotice(payload.message)
+      logDebug(payload.message)
+    } catch (error) {
+      setReconcileNotice(error instanceof Error ? error.message : 'Abgleich fehlgeschlagen.')
+    } finally { setReconciling(false) }
+  }
+
   const changeChartInterval = (interval: ChartInterval) => {
     setChartInterval(interval)
   }
@@ -1198,6 +1225,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
               </div>
 
               <MarketChart
+                key={activeBot.id}
                 symbol={activeBot.symbol}
                 lower={activeBot.lower}
                 upper={activeBot.upper}
@@ -1207,6 +1235,13 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                 interval={chartInterval}
                 onInterval={changeChartInterval}
                 settings={chartSettings}
+                language={language}
+                running={activeBot.running}
+                onBoundary={(side, price) => {
+                  if (activeBot.running) return
+                  updateBot({ [side]: price })
+                  setMechanicsOpen(true)
+                }}
               />
             </div>
 
@@ -1220,8 +1255,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                 <span className={`bot-status ${activeBot.running ? 'active' : ''}`}>{text.botActive}</span>
               </div>
               <div className="bot-actions">
-                <button type="button" onClick={() => { void createGrid(activeBot) }}>{text.create}</button>
-                <button type="button" onClick={() => {
+                <button type="button" disabled={reconciling} onClick={() => { void createGrid(activeBot) }}>{text.create}</button>
+                <button type="button" disabled={reconciling} onClick={() => {
                   const startedAt = Date.now()
                   const nextBot = { ...activeBot, created: true, running: true }
                   updateBot({
@@ -1237,6 +1272,11 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                   logDebug('UI: Stopp geklickt.')
                 }}>{text.stop}</button>
               </div>
+              <button className="reconcile-button" type="button" disabled={reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)} onClick={() => { void reconcileBotState() }}>
+                {reconciling ? (language === 'en' ? 'Reconciling…' : 'Wird abgeglichen …') : (language === 'en' ? 'Reconcile states' : 'Zustände abgleichen')}
+              </button>
+              <small>{language === 'en' ? 'While stopped: clears confirmed completed states. No orders are placed or canceled.' : 'Bei gestopptem Bot: erledigte Zustände zurücksetzen. Keine Orders werden erstellt oder gelöscht.'}</small>
+              {reconcileNotice && <div className="action-notice" role="status">{reconcileNotice}</div>}
               <label>{text.gridLower}<NumericInput value={activeBot.lower} min={0} onValue={(value) => updateBot({ lower: value })} /></label>
               <label>{text.gridUpper}<NumericInput value={activeBot.upper} min={0} onValue={(value) => updateBot({ upper: value })} /></label>
               <label>{text.gridCount}<NumericInput integer value={activeBot.grids} min={2} max={200} onValue={(value) => updateBot({ grids: value })} /></label>

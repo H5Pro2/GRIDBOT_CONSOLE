@@ -71,6 +71,12 @@ API-Server:
 http://127.0.0.1:5174
 ```
 
+### Grid-Bereich und Zustandsabgleich
+
+Im Chart lässt sich der Grid-Bereich per Rechtsklick festlegen: **Als Grid unten setzen** beziehungsweise **Als Grid oben setzen** übernehmen den Preis ins Grid-Menü. Die Grenzen sind beschriftet und blau beziehungsweise violett markiert. Diese Auswahl ist bei gestopptem Bot verfügbar und erstellt keine Orders; Anzahl und Asset-Menge werden weiterhin im Grid-Menü eingestellt.
+
+**Zustände abgleichen** im Grid-Menü liest bei gestopptem Bot die offenen Orders, Ausführungen und Guthaben neu ein. Bestätigt erledigte Einträge werden entfernt. Ungeklärte Zustände bleiben erhalten; laufende Orderübermittlungen oder Größenanpassungen verhindern das Zurücksetzen. Der Abgleich erstellt und löscht keine Börsenorders.
+
 ### Windows-Startfenster
 
 `Gridbot Console.exe` im Projektordner öffnet ein kleines Startfenster:
