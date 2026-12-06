@@ -366,6 +366,7 @@ button {
   z-index: 2;
   width: 18.2px;
   height: 18.2px;
+  padding: 0;
   border: 1px solid #343a46;
   border-radius: 4.2px;
   background: #0f141c;
