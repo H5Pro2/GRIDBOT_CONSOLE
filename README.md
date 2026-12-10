@@ -93,7 +93,7 @@ Im Chart lässt sich der Grid-Bereich per Rechtsklick festlegen: **Als Grid unte
 - **Öffnen** zeigt die bereits laufende Console im Browser.
 - **Beenden** stoppt nach Bestätigung die Console kontrolliert. Offene Börsenorders bleiben bestehen.
 
-Die EXE benötigt weiterhin Node.js und die mit `npm install` installierten Projektabhängigkeiten. Sie muss im Projektordner bleiben. Belegte Ports werden nicht übernommen; nur ein Server mit passender Projektkennung kann beendet werden. Startmeldungen stehen in `gridbot-launcher.log`.
+Die EXE benötigt weiterhin Node.js und die mit `npm install` installierten Projektabhängigkeiten. Sie muss zusammen mit der beim Build erzeugten `Gridbot Console.exe.config` im Projektordner bleiben. Der Starter verwendet .NET Framework 4.8 und eine monitorbezogene DPI-Skalierung für scharfe Schrift und ein skalierbares Logo. Belegte Ports werden nicht übernommen; nur ein Server mit passender Projektkennung kann beendet werden. Startmeldungen stehen in `gridbot-launcher.log`.
 
 Die EXE wird lokal aus dem enthaltenen Quelltext gebaut:
 

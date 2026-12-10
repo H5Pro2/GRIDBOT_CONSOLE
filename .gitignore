@@ -8,3 +8,5 @@ data/monitor-state/
 gridbot-server.log
 gridbot-launcher.log
 Gridbot Console.exe
+
+Gridbot Console.exe.config
