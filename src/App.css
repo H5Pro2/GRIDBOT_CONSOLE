@@ -576,7 +576,7 @@ button {
 .chart-context-menu small { color: #9daabc; line-height: 1.4; }
 .reconcile-button { padding: 7px; border: 1px solid #39424f; border-radius: 4px; background: #182636; color: #d7dde6; }
 .reconcile-button:disabled { opacity: 0.45; cursor: default; }
-.trading-mode { margin-top: 0; padding: 0 0 8px; display: grid; gap: 6px; border: 0; border-bottom: 1px solid rgb(148 163 184 / 14%); background: transparent; }
+.trading-mode { margin-top: 0; padding: 10px 12px; display: grid; gap: 8px; border-radius: 6px; border: 0; border-bottom: 1px solid rgb(148 163 184 / 14%); background: transparent; }
 .trading-mode.demo { background: rgb(44 103 112 / 10%); }
 .trading-mode.live { border-bottom-color: rgb(185 74 74 / 20%); background: rgb(185 74 74 / 8%); }
 .trading-mode.live strong { color: rgb(255 153 153 / 80%); font-weight: 500; }
