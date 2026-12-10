@@ -620,6 +620,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const currentStoreRef = useRef(store)
   const [tradingModes, setTrading] = useState<Record<string, { botId: string; mode: 'demo' | 'live'; revision: string }>>({})
   const tradingRef = useRef<typeof tradingModes>({})
+  const modeInfoRef = useRef<HTMLDialogElement>(null)
   const [modeNotice, setModeNotice] = useState('')
   const [modeChanging, setModeChanging] = useState(false)
   const [demoResults, setDemoResults] = useState<Record<string, CreateGridResponse>>({})
@@ -1344,12 +1345,22 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                 <span className={`bot-status ${activeBot.running ? 'active' : ''}`}>{text.botActive}</span>
               </div>
           <div className={`trading-mode ${trading?.mode ?? 'unknown'}`}>
-            <strong>{trading ? trading.mode === 'demo' ? 'DEMO · Simulation' : 'LIVE · Echtgeld' : 'Handel gesperrt'}</strong>
+            <div className="trading-mode-heading">
+              <strong>{trading ? trading.mode === 'demo' ? 'DEMO · Simulation' : 'LIVE · Echtgeld' : 'Handel gesperrt'}</strong>
+              <button className="mode-info-button" type="button" aria-label={language === 'en' ? 'Trading mode information' : 'Informationen zum Handelsmodus'} aria-haspopup="dialog" onClick={() => modeInfoRef.current?.showModal()}>!</button>
+            </div>
+            <dialog ref={modeInfoRef} className="quit-dialog mode-info-dialog" aria-labelledby="mode-info-title" onClick={(event) => { if (event.target === event.currentTarget) modeInfoRef.current?.close() }}>
+              <h2 id="mode-info-title">Demo / Live</h2>
+              <p>{language === 'en' ? 'The mode applies only to this bot. Existing real exchange orders remain active, including in Demo mode.' : 'Der Modus gilt nur für diesen Bot. Bestehende echte Börsenorders bleiben auch im Demo-Modus aktiv.'}</p>
+              <p>{language === 'en' ? 'Demo simulates orders using sampled prices and a copy of available funds, without fees, slippage or partial fills.' : 'Demo simuliert Orders mit abgefragten Kursen und einer Kopie des verfügbaren Guthabens, ohne Gebühren, Slippage oder Teilausführungen.'}</p>
+              <p>{language === 'en' ? 'Live places real orders after Start or Create. Switching modes alone does not start trading.' : 'Live setzt nach Start oder Erstellen echte Orders. Der Moduswechsel allein startet keinen Handel.'}</p>
+              <div className="quit-actions"><button type="button" autoFocus onClick={() => modeInfoRef.current?.close()}>OK</button></div>
+            </dialog>
             <div className="trading-mode-buttons">
               <button type="button" disabled={!trading || modeChanging || trading.mode === 'demo'} onClick={() => { void changeTradingMode('demo') }}>Demo</button>
               <button type="button" disabled={!trading || modeChanging || trading.mode === 'live'} onClick={() => { void changeTradingMode('live') }}>Live</button>
             </div>
-            <small>{language === 'en' ? 'For this bot only. Existing real orders remain active.' : 'Gilt für alle Bots. Bestehende echte Orders bleiben aktiv.'}</small>
+
             {modeNotice && <small role="alert">{modeNotice}</small>}
           </div>
               <div className="bot-actions">
@@ -1372,9 +1383,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                   logDebug('UI: Stopp geklickt.')
                 }}>{text.stop}</button>
               </div>
-              {trading?.mode === 'demo' && <div className="action-notice">{language === 'en' ? 'Demo only. Start balance copied from available funds; fills simulated at sampled prices, without fees, slippage or partial fills.' : 'Nur Demo. Startguthaben aus verfügbarem Guthaben kopiert; Ausführung anhand abgefragter Kurse, ohne Gebühren, Slippage oder Teilausführungen.'}
-                {demoResults[activeBot.id]?.balances && <p>Demo: {demoResults[activeBot.id].balances!.quote.toFixed(4)} {activeBot.quoteAsset} · {demoResults[activeBot.id].balances!.base.toFixed(8)} {activeBot.baseAsset}</p>}
-              </div>}
+              {trading?.mode === 'demo' && demoResults[activeBot.id]?.balances && <div className="action-notice">Demo: {demoResults[activeBot.id].balances!.quote.toFixed(4)} {activeBot.quoteAsset} · {demoResults[activeBot.id].balances!.base.toFixed(8)} {activeBot.baseAsset}</div>}
               <button className="reconcile-button" type="button" disabled={!trading || reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)} onClick={() => { void reconcileBotState() }}>
                 {reconciling ? (language === 'en' ? 'Resetting…' : 'Wird zurückgesetzt …') : trading?.mode === 'demo' ? (language === 'en' ? 'Reset demo' : 'Demo zurücksetzen') : (language === 'en' ? 'Reset state' : 'Zustand zurücksetzen')}
               </button>

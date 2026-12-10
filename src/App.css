@@ -576,7 +576,7 @@ button {
 .chart-context-menu small { color: #9daabc; line-height: 1.4; }
 .reconcile-button { padding: 7px; border: 1px solid #39424f; border-radius: 4px; background: #182636; color: #d7dde6; }
 .reconcile-button:disabled { opacity: 0.45; cursor: default; }
-.trading-mode { margin-top: 12px; padding: 9px; display: grid; gap: 8px; border: 1px solid #2c6770; border-radius: 6px; background: #102129; }
+.trading-mode { margin-top: 0; padding: 7px 8px; display: grid; gap: 6px; border: 1px solid #2c6770; border-radius: 6px; background: #102129; }
 .trading-mode.live { border-color: #b94a4a; background: #2b181c; }
 .trading-mode.live strong { color: #ff9999; }
 .trading-mode.demo strong { color: #79dfd0; }
@@ -1296,3 +1296,9 @@ button {
     flex-direction: column;
   }
 }
+
+.trading-mode-heading { display: flex; align-items: center; gap: 6px; }
+.mode-info-button { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; padding: 0; border: 1px solid #607080; border-radius: 50%; background: transparent; color: #b2becd; font: inherit; font-weight: 700; cursor: pointer; }
+.mode-info-button:hover { border-color: #b2becd; color: #fff; }
+.mode-info-button:focus-visible { outline: 2px solid #71b7ff; outline-offset: 2px; }
+.mode-info-dialog { width: min(320px, calc(100vw - 24px)); }
