@@ -577,12 +577,12 @@ button {
 .reconcile-button { padding: 7px; border: 1px solid #39424f; border-radius: 4px; background: #182636; color: #d7dde6; }
 .reconcile-button:disabled { opacity: 0.45; cursor: default; }
 .trading-mode { margin-top: 0; padding: 7px 8px; display: grid; gap: 6px; border: 1px solid #2c6770; border-radius: 6px; background: #102129; }
-.trading-mode.live { border-color: #b94a4a; background: #2b181c; }
-.trading-mode.live strong { color: #ff9999; }
+.trading-mode.live { border-color: rgb(185 74 74 / 45%); background: rgb(43 24 28 / 45%); }
+.trading-mode.live strong { color: rgb(255 153 153 / 80%); }
 .trading-mode.demo strong { color: #79dfd0; }
 .trading-mode small { color: #b2becd; line-height: 1.4; }
-.trading-mode-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
-.trading-mode-buttons button { padding: 6px 8px; border: 1px solid #496171; border-radius: 4px; background: #172534; color: #e5edf7; }
+.trading-mode-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5.6px; }
+.trading-mode-buttons button { min-width: 0; height: 26.6px; padding: 0 6px; border: 1px solid #496171; border-radius: 4.2px; background: #172534; color: #e5edf7; font-weight: 750; }
 .trading-mode-buttons button:disabled { opacity: 0.45; cursor: default; }
 
 .chart-error {
