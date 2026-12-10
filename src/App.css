@@ -579,7 +579,7 @@ button {
 .trading-mode { margin-top: 0; padding: 0 0 8px; display: grid; gap: 6px; border: 0; border-bottom: 1px solid rgb(148 163 184 / 14%); background: transparent; }
 .trading-mode.live { border-bottom-color: rgb(185 74 74 / 20%); }
 .trading-mode.live strong { color: rgb(255 153 153 / 80%); font-weight: 500; }
-.trading-mode.demo strong { color: #94bdb7; font-weight: 500; }
+.trading-mode.demo strong { color: #79dfd0; font-weight: 500; }
 .trading-mode small { color: #b2becd; line-height: 1.4; }
 .trading-mode-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5.6px; }
 .trading-mode-buttons button { min-width: 0; height: 26.6px; padding: 0 6px; border: 1px solid rgb(148 163 184 / 20%); border-radius: 4.2px; background: transparent; color: #b6c0cd; font-weight: 500; }
