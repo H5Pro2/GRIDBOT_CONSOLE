@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:5174',
+      // Preserve the browser Host so the API can verify its same-origin checks.
+      '/api': { target: 'http://127.0.0.1:5174', changeOrigin: false },
     },
   },
 })

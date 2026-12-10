@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { createServer, loadConfigFromFile } from 'vite'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -7,9 +8,9 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
-test('HTTP mode gate rejects legacy, forged and stale live requests without any exchange call', async () => {
+test('Vite browser proxy allows confirmed per-bot switching and rejects foreign, legacy and stale requests without exchange calls', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'gridbot-mode-test-'))
-  let child, origin
+  let child, origin, proxy
   try {
     const guard = join(directory, 'guard.mjs')
     await writeFile(guard, "globalThis.fetch = () => { console.error('UNEXPECTED_EXCHANGE_CALL'); throw new Error('External requests forbidden in this test') }\n")
@@ -23,6 +24,10 @@ test('HTTP mode gate rejects legacy, forged and stale live requests without any 
     const port = output.match(/http:\/\/127.0.0.1:(\d+)/)?.[1]
     assert.ok(port, output)
     origin = `http://127.0.0.1:${port}`
+    const config = await loadConfigFromFile({ command: 'serve', mode: 'development' }, resolve('vite.config.ts'))
+    proxy = await createServer({ configFile: false, root: directory, envDir: directory, server: { host: '127.0.0.1', port: 0, proxy: { '/api': { ...config.config.server.proxy['/api'], target: origin } } } })
+    await proxy.listen()
+    origin = `http://127.0.0.1:${proxy.httpServer.address().port}`
     const post = (path, body, headers = {}) => fetch(origin + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
     const initial = await (await fetch(origin + '/api/trading-mode?botId=a')).json()
     assert.equal(initial.mode, 'demo')
@@ -31,6 +36,7 @@ test('HTTP mode gate rejects legacy, forged and stale live requests without any 
       assert.equal((await post(path, { botId: 'a', mode: 'live', revision: initial.revision })).ok, false)
     }
     assert.equal((await post('/api/trading-mode', { botId: 'a', mode: 'live', revision: initial.revision, confirmed: true })).status, 403)
+    assert.equal((await post('/api/trading-mode', { botId: 'a', mode: 'live', revision: initial.revision, confirmed: true }, { Origin: 'https://example.com', 'X-Gridbot-Mode': 'confirm' })).status, 403)
     const headers = { Origin: origin, 'X-Gridbot-Mode': 'confirm' }
     assert.equal((await post('/api/trading-mode', { botId: 'a', mode: 'live', revision: initial.revision }, headers)).ok, false)
     const liveResponse = await post('/api/trading-mode', { botId: 'a', mode: 'live', revision: initial.revision, confirmed: true }, headers)
@@ -43,6 +49,7 @@ test('HTTP mode gate rejects legacy, forged and stale live requests without any 
   } finally {
     if (origin) await fetch(origin + '/api/shutdown', { method: 'POST', headers: { Origin: origin, 'X-Gridbot-Shutdown': 'confirm' } })
     if (child && child.exitCode === null) await new Promise(resolve => child.once('exit', resolve))
+    await proxy?.close()
     await rm(directory, { recursive: true, force: true })
   }
 })
