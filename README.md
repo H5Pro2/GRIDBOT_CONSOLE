@@ -71,6 +71,14 @@ API-Server:
 http://127.0.0.1:5174
 ```
 
+### Demo und Live-Freigabe
+
+Die Console startet nach jedem Serverneustart im **Demo-Modus**. Jeder Bot besitzt im Grid-Mechanik-Menü eine eigene Auswahl **Demo / Live**. Bots können unabhängig voneinander in unterschiedlichen Modi laufen. **Live** verlangt eine ausdrückliche Bestätigung; anschließend muss der gewünschte Bot mit **Start** gestartet oder ein Grid mit **Erstellen** angelegt werden. Ein Moduswechsel startet keinen Handel automatisch. Veraltete Anfragen und echte Orderänderungen ohne aktuelle Live-Freigabe werden im Server blockiert.
+
+Demo verwendet aktuelle Kurse und kopiert beim ersten Durchlauf das verfügbare Guthaben als simuliertes Startguthaben. Die simulierten Orders, Ausführungen und Guthaben bleiben je Bot im Arbeitsspeicher, getrennt von echten Orders und deren Journalen. **Demo zurücksetzen**, ein Moduswechsel oder ein Serverneustart verwirft die Simulation. Die Guthabenanzeige oben zeigt weiterhin das echte Konto; simuliertes Guthaben steht separat im Grid-Menü. Der Chart ist mit **DEMO** gekennzeichnet und zeigt in diesem Modus nur simulierte Orders.
+
+Die Simulation wertet die bei einem Durchlauf abgefragten Kurse aus und führt zum Limitpreis aus. Sie berücksichtigt keine zwischenzeitlichen Kursschwankungen, Gebühren, Slippage oder Teilausführungen. Bereits offene echte Börsenorders bleiben auch in Demo aktiv. Bereits an die Börse übermittelte Aktionen können nach dem Umschalten noch abgeschlossen werden.
+
 ### Grid-Bereich und Zurücksetzen
 
 Im Chart lässt sich der Grid-Bereich per Rechtsklick festlegen: **Als Grid unten setzen** beziehungsweise **Als Grid oben setzen** übernehmen den Preis ins Grid-Menü. Die Grenzen sind beschriftet und blau beziehungsweise violett markiert. Diese Auswahl ist bei gestopptem Bot verfügbar und erstellt keine Orders; Anzahl und Asset-Menge werden weiterhin im Grid-Menü eingestellt.

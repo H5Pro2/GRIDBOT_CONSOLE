@@ -84,6 +84,8 @@ type GridOrder = {
 }
 
 type CreateGridResponse = {
+  mode?: 'demo' | 'live'
+  revision?: string
   openOrders?: GridOrder[]
   error?: string
   message?: string
@@ -99,6 +101,8 @@ type CreateGridResponse = {
 }
 
 type MonitorResponse = {
+  mode?: 'demo' | 'live'
+  revision?: string
   error?: string
   balances?: {
     base: number
@@ -612,7 +616,13 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const lastServerStoreRef = useRef('')
   const snapshotRequestRef = useRef(0)
   const cyclesInFlightRef = useRef(new Set<string>())
+  const startedBotsRef = useRef(new Set<string>())
   const currentStoreRef = useRef(store)
+  const [tradingModes, setTrading] = useState<Record<string, { botId: string; mode: 'demo' | 'live'; revision: string }>>({})
+  const tradingRef = useRef<typeof tradingModes>({})
+  const [modeNotice, setModeNotice] = useState('')
+  const [modeChanging, setModeChanging] = useState(false)
+  const [demoResults, setDemoResults] = useState<Record<string, CreateGridResponse>>({})
   useEffect(() => { currentStoreRef.current = store }, [store])
   const [serverStoreLoaded, setServerStoreLoaded] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
@@ -648,10 +658,67 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const [gridOrders, setGridOrders] = useState<Record<string, GridOrder[]>>({})
   const [nowMs, setNowMs] = useState(() => Date.now())
   const activeBot = store.bots.find((bot) => bot.id === store.activeBotId) ?? store.bots[0]
+  const trading = tradingModes[activeBot.id]
   const setupExchange = store.exchanges.find((exchange) => exchange.id === setupExchangeId) ?? store.exchanges[0]
   const language = normalizeLanguage(store.language)
   const text = copy[language]
   const chartSettings = useMemo(() => normalizeChartSettings(store.chartSettings), [store.chartSettings])
+
+  const applyTradingMode = (next: { botId: string; mode: 'demo' | 'live'; revision: string }) => {
+    if (!next?.botId || !['demo', 'live'].includes(next?.mode) || typeof next.revision !== 'string') throw new Error('Handelssperre: Server unterstützt Demo/Live noch nicht. Anwendung neu starten.')
+    if (tradingRef.current[next.botId]?.revision === next.revision) return
+    tradingRef.current = { ...tradingRef.current, [next.botId]: next }
+    startedBotsRef.current.delete(next.botId)
+    setTrading(tradingRef.current)
+    setDemoResults(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== next.botId)))
+    setCreateGridSummaries(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== next.botId)))
+    setStore(current => ({ ...current, bots: current.bots.map(bot => bot.id === next.botId ? { ...bot, running: false, nextRunAt: undefined } : bot) }))
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const refresh = async () => {
+      try {
+        for (const bot of currentStoreRef.current.bots) {
+        const response = await fetch(`/api/trading-mode?botId=${encodeURIComponent(bot.id)}`)
+        const next = await readJsonResponse<{ botId: string; mode: 'demo' | 'live'; revision: string; error?: string }>(response, 'Handelsmodus nicht erreichbar.')
+        if (!cancelled) { applyTradingMode(next); setModeNotice('') }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          tradingRef.current = {}
+          setTrading({})
+          setModeNotice(error instanceof Error ? error.message : 'Handelsmodus nicht erreichbar.')
+        }
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 2000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [])
+
+  const changeTradingMode = async (mode: 'demo' | 'live') => {
+    const previous = tradingRef.current[activeBot.id]
+    if (!previous || modeChanging || previous.mode === mode) return
+    if (mode === 'live' && !window.confirm(language === 'en'
+      ? 'Arm LIVE trading for this bot? After Start/Create, real orders can be placed, resized and canceled. Existing exchange orders remain active.'
+      : 'LIVE-Handel für diese Console scharfschalten? Nach Start/Erstellen können echte Orders gesetzt, angepasst und storniert werden. Bestehende Börsenorders bleiben aktiv.')) return
+    setModeChanging(true)
+    try {
+      const response = await fetch('/api/trading-mode', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gridbot-Mode': 'confirm' },
+        body: JSON.stringify({ botId: previous.botId, mode, revision: previous.revision, confirmed: mode === 'live' }) })
+      applyTradingMode(await readJsonResponse<{ botId: string; mode: 'demo' | 'live'; revision: string; error?: string }>(response, 'Moduswechsel fehlgeschlagen.'))
+      setModeNotice('')
+    } catch (error) { setModeNotice(error instanceof Error ? error.message : 'Moduswechsel fehlgeschlagen.') }
+    finally { setModeChanging(false) }
+  }
+
+  const acceptDemoResult = (bot: Bot, payload: CreateGridResponse) => {
+    setDemoResults(current => ({ ...current, [bot.id]: payload }))
+    setCreateGridSummaries(current => ({ ...current, [bot.id]: { orders: payload.openOrders?.length ?? 0,
+      buyOrders: payload.buyOrders ?? 0, sellOrders: payload.sellOrders ?? 0, blocked: payload.blocked?.length ?? 0 } }))
+    logDebug(`DEMO: ${payload.message ?? 'Simulierte Orders aktualisiert'}`)
+  }
 
   const setLanguage = (nextLanguage: Language) => {
     setStore((current) => ({ ...current, language: nextLanguage, languageUpdatedAt: Date.now() }))
@@ -792,7 +859,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   const activeBalances = activeBot.balances ?? accountBalances[activeBot.id] ?? { base: 0, quote: 0 }
   const activeBalanceError = activeBot.balanceError ?? balanceErrors[activeBot.id] ?? ''
   const activeCreateSummary = createGridSummaries[activeBot.id] ?? { orders: 0, buyOrders: 0, sellOrders: 0, blocked: 0 }
-  const activeGridOrders = activeBot.orders ?? gridOrders[activeBot.id] ?? []
+  const activeGridOrders = trading?.mode === 'demo' ? demoResults[activeBot.id]?.openOrders ?? [] : activeBot.orders ?? gridOrders[activeBot.id] ?? []
   const getBotCountdown = (bot: Bot) => {
     if (!bot.running) return bot.pollIntervalSeconds
     if (!bot.nextRunAt) return bot.pollIntervalSeconds
@@ -806,13 +873,13 @@ function App({ onShutdown }: { onShutdown: () => void }) {
     ].slice(0, 200))
   }
 
-  const updateBot = (patch: Partial<Bot>) => {
+  const updateBot = (patch: Partial<Bot>, botId = activeBot.id) => {
     const normalizedPatch = patch.pollIntervalSeconds === undefined
       ? patch
       : { ...patch, pollIntervalSeconds: normalizePollIntervalSeconds(patch.pollIntervalSeconds) }
     setStore((current) => ({
       ...current,
-      bots: current.bots.map((bot) => (bot.id === activeBot.id ? { ...bot, ...normalizedPatch } : bot)),
+      bots: current.bots.map((bot) => (bot.id === botId ? { ...bot, ...normalizedPatch } : bot)),
     }))
   }
 
@@ -922,7 +989,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       })
       const payload = await readJsonResponse<SnapshotResponse>(response, 'Phemex Abfrage fehlgeschlagen.')
       if (requestId !== snapshotRequestRef.current) return
-      setChartCandles(payload.candles ?? [])
+      if (currentStoreRef.current.activeBotId === bot.id) setChartCandles(payload.candles ?? [])
       setAccountBalances((current) => ({
         ...current,
         [bot.id]: payload.balances ?? { base: 0, quote: 0 },
@@ -935,7 +1002,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       updateBot({
         balances,
         balanceError: payload.balanceError ?? '',
-      })
+      }, bot.id)
       setSpotStatus(payload.balanceError || `Aktualisiert: ${new Date().toLocaleTimeString('de-DE')}`)
       logDebug(payload.balanceError || `Phemex aktualisiert: ${payload.pair ?? bot.symbol}`)
     } catch (error) {
@@ -948,6 +1015,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   const createGrid = async (bot = activeBot) => {
     try {
+      const execution = tradingRef.current[bot.id]
+      if (!execution) throw new Error('Handel gesperrt: Modus nicht bestätigt.')
       const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
       if (!exchange) throw new Error('Börse fehlt.')
       if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Grid erstellen ist aktuell nur für Phemex umgesetzt.')
@@ -956,6 +1025,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...execution,
           key: exchange.key,
           secret: exchange.secret,
           baseAsset: bot.baseAsset,
@@ -971,6 +1041,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         }),
       })
       const payload = await readJsonResponse<CreateGridResponse>(response, 'Grid konnte nicht erstellt werden.')
+      if (payload.revision !== tradingRef.current[bot.id]?.revision || payload.mode !== tradingRef.current[bot.id]?.mode) return
+      if (payload.mode === 'demo') { acceptDemoResult(bot, payload); return }
       const currentOrders = payload.openOrders ?? payload.created ?? []
       const createdOrders = currentOrders.length
       const summary = {
@@ -989,7 +1061,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         created: true,
         orders: currentOrders,
         ...(payload.balances ? { balances: payload.balances, balanceError: '' } : {}),
-      })
+      }, bot.id)
       const message = `${payload.message || 'Grid wurde erstellt'}: ${summary.buyOrders} Buy, ${summary.sellOrders} Sell, ${summary.blocked} blockiert.`
       setSpotStatus(message)
       logDebug(message)
@@ -1002,6 +1074,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   const monitorGrid = async (bot = activeBot) => {
     try {
+      const execution = tradingRef.current[bot.id]
+      if (!execution) throw new Error('Handel gesperrt: Modus nicht bestätigt.')
       const exchange = store.exchanges.find((item) => item.id === bot.exchangeId)
       if (!exchange) throw new Error('Börse fehlt.')
       if (exchange.name.toLowerCase() !== 'phemex') throw new Error('Überwachung ist aktuell nur für Phemex umgesetzt.')
@@ -1009,6 +1083,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...execution,
           key: exchange.key,
           secret: exchange.secret,
           baseAsset: bot.baseAsset,
@@ -1024,6 +1099,8 @@ function App({ onShutdown }: { onShutdown: () => void }) {
         }),
       })
       const payload = await readJsonResponse<MonitorResponse>(response, 'Überwachung fehlgeschlagen.')
+      if (payload.revision !== tradingRef.current[bot.id]?.revision || payload.mode !== tradingRef.current[bot.id]?.mode) return
+      if (payload.mode === 'demo') { acceptDemoResult(bot, payload); return }
       const openOrders = payload.openOrders?.length ?? 0
       setGridOrders((current) => ({ ...current, [bot.id]: payload.openOrders ?? [] }))
       setCreateGridSummaries((current) => {
@@ -1042,9 +1119,9 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       if (payload.balances) {
         setAccountBalances((current) => ({ ...current, [bot.id]: payload.balances! }))
         setBalanceErrors((current) => ({ ...current, [bot.id]: '' }))
-        updateBot({ balances: payload.balances, balanceError: '', orders: payload.openOrders ?? [] })
+        updateBot({ balances: payload.balances, balanceError: '', orders: payload.openOrders ?? [] }, bot.id)
       } else {
-        updateBot({ orders: payload.openOrders ?? [] })
+        updateBot({ orders: payload.openOrders ?? [] }, bot.id)
       }
       const createdOrders = payload.created?.length ?? 0
       if (payload.debugSummary) {
@@ -1067,12 +1144,14 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   }
 
   const runBotCycle = async (bot = activeBot) => {
+    const execution = tradingRef.current[bot.id]
+    if (!execution || !startedBotsRef.current.has(bot.id)) return
     if (cyclesInFlightRef.current.has(bot.id)) return
     cyclesInFlightRef.current.add(bot.id)
     try {
       await refreshSnapshot(bot)
       const currentBot = currentStoreRef.current.bots.find((item) => item.id === bot.id)
-      if (!currentBot?.running) return
+      if (!currentBot?.running || !startedBotsRef.current.has(bot.id) || tradingRef.current[bot.id]?.revision !== execution.revision) return
       await monitorGrid(currentBot)
     } finally {
       cyclesInFlightRef.current.delete(bot.id)
@@ -1081,7 +1160,9 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
   const reconcileBotState = async () => {
     if (reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)) return
-    if (!window.confirm(language === 'en'
+    const execution = tradingRef.current[activeBot.id]
+    if (!execution) return
+    if (!window.confirm(execution.mode === 'demo' ? 'Demo-Simulation dieses Bots zurücksetzen? Echte Orders bleiben unverändert.' : language === 'en'
       ? 'Reset this bot’s internal state? All old locks and buy/sell associations will be discarded, including unsold purchase associations. Open exchange orders and balances remain unchanged.'
       : 'Internen Zustand dieses Bots zurücksetzen? Alle alten Sperren und Kauf-/Verkaufszuordnungen werden verworfen, auch für noch unverkaufte Käufe. Offene Börsenorders und Guthaben bleiben unverändert.')) return
     setReconciling(true)
@@ -1090,12 +1171,19 @@ function App({ onShutdown }: { onShutdown: () => void }) {
       if (store.exchanges.find(e => e.id === activeBot.exchangeId)?.name.toLowerCase() !== 'phemex') throw new Error('Abgleich ist nur für Phemex verfügbar.')
       const response = await fetch('/api/phemex/reset-state', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ botId: activeBot.id, symbol: activeBot.symbol,
+        body: JSON.stringify({ ...execution, botId: activeBot.id, symbol: activeBot.symbol,
           baseAsset: activeBot.baseAsset, quoteAsset: activeBot.quoteAsset,
           lower: activeBot.lower, upper: activeBot.upper, grids: activeBot.grids,
           knownOrders: activeBot.orders ?? [] }),
       })
       const payload = await readJsonResponse<{ error?: string; openOrders: GridOrder[]; balances: { base: number; quote: number }; message: string }>(response, 'Zurücksetzen fehlgeschlagen.')
+      if (tradingRef.current[activeBot.id]?.revision !== execution.revision) return
+      if (execution.mode === 'demo') {
+        setDemoResults(current => ({ ...current, [activeBot.id]: { openOrders: [] } }))
+        setCreateGridSummaries(current => ({ ...current, [activeBot.id]: { orders: 0, buyOrders: 0, sellOrders: 0, blocked: 0 } }))
+        setReconcileNotice(payload.message)
+        return
+      }
       if (!Array.isArray(payload.openOrders) || !payload.balances
         || !Number.isFinite(payload.balances.base) || !Number.isFinite(payload.balances.quote)
         || typeof payload.message !== 'string'
@@ -1130,31 +1218,15 @@ function App({ onShutdown }: { onShutdown: () => void }) {
   }, [serverStoreLoaded, activeBot.id, activeBot.baseAsset, activeBot.quoteAsset, activeBot.symbol, activeBot.exchangeId, chartInterval])
 
   useEffect(() => {
-    if (!activeBot.running) return
-    if (cyclesInFlightRef.current.has(activeBot.id)) return
-    if (!activeBot.nextRunAt || activeBot.nextRunAt > nowMs) return
-    const lastRunAt = Date.now()
-    updateBot({
-      lastRunAt,
-      nextRunAt: lastRunAt + activeBot.pollIntervalSeconds * 1000,
-    })
-    void runBotCycle({
-      ...activeBot,
-      lastRunAt,
-      nextRunAt: lastRunAt + activeBot.pollIntervalSeconds * 1000,
-    })
-  }, [
-    activeBot.id,
-    activeBot.running,
-    activeBot.pollIntervalSeconds,
-    activeBot.nextRunAt,
-    activeBot.baseAsset,
-    activeBot.quoteAsset,
-    activeBot.exchangeId,
-    chartInterval,
-    store.exchanges,
-    nowMs,
-  ])
+    for (const bot of store.bots) {
+      if (!tradingModes[bot.id] || !startedBotsRef.current.has(bot.id) || !bot.running) continue
+      if (cyclesInFlightRef.current.has(bot.id) || !bot.nextRunAt || bot.nextRunAt > nowMs) continue
+      const lastRunAt = Date.now()
+      const next = { ...bot, lastRunAt, nextRunAt: lastRunAt + bot.pollIntervalSeconds * 1000 }
+      updateBot({ lastRunAt, nextRunAt: next.nextRunAt }, bot.id)
+      void runBotCycle(next)
+    }
+  }, [store.bots, store.exchanges, nowMs, tradingModes, chartInterval])
 
   return (
     <main className="app-shell">
@@ -1166,6 +1238,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
           </div>
           <h1>{text.appTitle}</h1>
           <p className="subline">{text.subline}</p>
+
         </div>
 
         <div className="sidebar-bots">
@@ -1242,7 +1315,7 @@ function App({ onShutdown }: { onShutdown: () => void }) {
 
               <MarketChart
                 key={activeBot.id}
-                symbol={activeBot.symbol}
+                symbol={`${activeBot.symbol}${trading?.mode === 'demo' ? ' · DEMO' : ''}`}
                 lower={activeBot.lower}
                 upper={activeBot.upper}
                 gridLevels={gridLevels}
@@ -1270,9 +1343,19 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                 <h2>{text.gridMechanic}</h2>
                 <span className={`bot-status ${activeBot.running ? 'active' : ''}`}>{text.botActive}</span>
               </div>
+          <div className={`trading-mode ${trading?.mode ?? 'unknown'}`}>
+            <strong>{trading ? trading.mode === 'demo' ? 'DEMO · Simulation' : 'LIVE · Echtgeld' : 'Handel gesperrt'}</strong>
+            <div className="trading-mode-buttons">
+              <button type="button" disabled={!trading || modeChanging || trading.mode === 'demo'} onClick={() => { void changeTradingMode('demo') }}>Demo</button>
+              <button type="button" disabled={!trading || modeChanging || trading.mode === 'live'} onClick={() => { void changeTradingMode('live') }}>Live</button>
+            </div>
+            <small>{language === 'en' ? 'For this bot only. Existing real orders remain active.' : 'Gilt für alle Bots. Bestehende echte Orders bleiben aktiv.'}</small>
+            {modeNotice && <small role="alert">{modeNotice}</small>}
+          </div>
               <div className="bot-actions">
-                <button type="button" disabled={reconciling} onClick={() => { void createGrid(activeBot) }}>{text.create}</button>
-                <button type="button" disabled={reconciling} onClick={() => {
+                <button type="button" disabled={reconciling || !trading || modeChanging} onClick={() => { void createGrid(activeBot) }}>{text.create}</button>
+                <button type="button" disabled={reconciling || !trading || modeChanging} onClick={() => {
+                  startedBotsRef.current.add(activeBot.id)
                   const startedAt = Date.now()
                   const nextBot = { ...activeBot, created: true, running: true }
                   updateBot({
@@ -1284,14 +1367,18 @@ function App({ onShutdown }: { onShutdown: () => void }) {
                   void runBotCycle(nextBot)
                 }}>{text.start}</button>
                 <button className={activeBot.running ? 'stop-action active' : 'stop-action'} type="button" onClick={() => {
+                  startedBotsRef.current.delete(activeBot.id)
                   updateBot({ running: false, nextRunAt: undefined })
                   logDebug('UI: Stopp geklickt.')
                 }}>{text.stop}</button>
               </div>
-              <button className="reconcile-button" type="button" disabled={reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)} onClick={() => { void reconcileBotState() }}>
-                {reconciling ? (language === 'en' ? 'Resetting…' : 'Wird zurückgesetzt …') : (language === 'en' ? 'Reset state' : 'Zustand zurücksetzen')}
+              {trading?.mode === 'demo' && <div className="action-notice">{language === 'en' ? 'Demo only. Start balance copied from available funds; fills simulated at sampled prices, without fees, slippage or partial fills.' : 'Nur Demo. Startguthaben aus verfügbarem Guthaben kopiert; Ausführung anhand abgefragter Kurse, ohne Gebühren, Slippage oder Teilausführungen.'}
+                {demoResults[activeBot.id]?.balances && <p>Demo: {demoResults[activeBot.id].balances!.quote.toFixed(4)} {activeBot.quoteAsset} · {demoResults[activeBot.id].balances!.base.toFixed(8)} {activeBot.baseAsset}</p>}
+              </div>}
+              <button className="reconcile-button" type="button" disabled={!trading || reconciling || activeBot.running || cyclesInFlightRef.current.has(activeBot.id)} onClick={() => { void reconcileBotState() }}>
+                {reconciling ? (language === 'en' ? 'Resetting…' : 'Wird zurückgesetzt …') : trading?.mode === 'demo' ? (language === 'en' ? 'Reset demo' : 'Demo zurücksetzen') : (language === 'en' ? 'Reset state' : 'Zustand zurücksetzen')}
               </button>
-              <small>{language === 'en' ? 'While stopped: discards internal locks and old associations. Exchange orders remain unchanged.' : 'Bei gestopptem Bot: interne Sperren und alte Zuordnungen löschen. Börsenorders bleiben bestehen.'}</small>
+              <small>{trading?.mode === 'demo' ? 'Nur die Demo-Simulation wird zurückgesetzt.' : language === 'en' ? 'While stopped: discards internal locks and old associations. Exchange orders remain unchanged.' : 'Bei gestopptem Bot: interne Sperren und alte Zuordnungen löschen. Börsenorders bleiben bestehen.'}</small>
               {reconcileNotice && <div className="action-notice" role="status">{reconcileNotice}</div>}
               <label>{text.gridLower}<NumericInput value={activeBot.lower} min={0} onValue={(value) => updateBot({ lower: value })} /></label>
               <label>{text.gridUpper}<NumericInput value={activeBot.upper} min={0} onValue={(value) => updateBot({ upper: value })} /></label>

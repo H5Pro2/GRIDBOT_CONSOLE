@@ -7,6 +7,8 @@ import { createPhemexMonitorHandler } from './server/phemexMonitor.mjs'
 import { createOrderSizeReconciler, createReplacementJournal } from './server/orderSizeReconciliation.mjs'
 import { createShutdownController } from './server/shutdown.mjs'
 import { createStateReconciler } from './server/reconcileState.mjs'
+import { createTradingMode } from './server/tradingMode.mjs'
+import { createDemoTrading } from './server/demoTrading.mjs'
 
 const port = Number(process.env.PORT || 5174)
 const candleLimit = 200
@@ -34,6 +36,12 @@ const requestJsonCache = new WeakMap()
 const phemexOperationLocks = new Map()
 const recentSubmittedOrders = new Map()
 const recentSubmittedOrderTtlMs = 30_000
+const tradingMode = createTradingMode()
+const demoTrading = createDemoTrading({ loadPrice: loadPhemexLastPrice, loadBalance: loadPhemexBalance })
+
+function sendTradingJson(response, status, payload) {
+  sendJson(response, status, { ...payload, ...tradingMode.request() })
+}
 
 function sleep(ms) {
   return new Promise((resolve) => {
@@ -274,6 +282,7 @@ function normalizeRows(data) {
 }
 
 async function signedPhemexFetch({ method = 'GET', path, query = '', body = '', key, secret }) {
+  if (!['GET', 'HEAD'].includes(method.toUpperCase())) tradingMode.assertLiveWrite()
   const expiry = String(Math.floor(Date.now() / 1000) + 60)
   const signature = signPhemexRequest({ path, query, expiry, body, secret })
   const response = await fetch(`${phemexBaseUrl}${path}${query ? `?${query}` : ''}`, {
@@ -541,7 +550,7 @@ const handlePhemexCreateGrid = createPhemexCreateGridHandler({
   monitorJournal,
   reconcileOrderSizes,
   readRequestJson,
-  sendJson,
+  sendJson: sendTradingJson,
   sleep,
   normalizeClientOrderId,
   toPhemexSpotSymbol,
@@ -589,7 +598,7 @@ const handlePhemexMonitor = createPhemexMonitorHandler({
   monitorJournal,
   reconcileOrderSizes,
   readRequestJson,
-  sendJson,
+  sendJson: sendTradingJson,
   sleep,
   normalizeClientOrderId,
   toPhemexSpotSymbol,
@@ -632,6 +641,24 @@ const dispatch = createShutdownController({
 const server = createServer((request, response) => dispatch(request, response, async () => {
   try {
     const url = new URL(request.url ?? '/', `http://${request.headers.host}`)
+    if (url.pathname === '/api/trading-mode') {
+      if (request.method === 'GET') return sendJson(response, 200, tradingMode.snapshot(url.searchParams.get('botId')))
+      if (request.method !== 'POST') return sendJson(response, 405, { error: 'POST erforderlich.' })
+      let local = false
+      try {
+        const origin = new URL(request.headers.origin)
+        const host = new URL(`http://${request.headers.host}`)
+        local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)
+          && ['localhost', '127.0.0.1', '[::1]'].includes(host.hostname)
+          && origin.host === host.host && origin.protocol === 'http:'
+          && request.headers['x-gridbot-mode'] === 'confirm'
+      } catch { /* No local origin: do not arm. */ }
+      if (!local) return sendJson(response, 403, { error: 'Scharfschaltung nur aus der lokalen Console.' })
+      const body = await readRequestJson(request)
+      const state = tradingMode.change(body.mode, body.revision, body.confirmed, body.botId)
+      demoTrading.reset(body.botId)
+      return sendJson(response, 200, state)
+    }
     if (request.method === 'GET' && url.pathname === '/api/health') {
       sendJson(response, 200, {
         application: 'Gridbot Console',
@@ -661,17 +688,28 @@ const server = createServer((request, response) => dispatch(request, response, a
     }
     if (request.method === 'POST' && url.pathname === '/api/phemex/create-grid') {
       const body = await readRequestJson(request)
-      await withPhemexOperationLock(buildPhemexOperationKey(body), () => handlePhemexCreateGrid(request, response))
+      await withPhemexOperationLock(buildPhemexOperationKey(body), () => tradingMode.run(body, async () => {
+        if (body.mode === 'demo') return sendJson(response, 200, { ...await demoTrading.run(body, 'create'), revision: body.revision })
+        await handlePhemexCreateGrid(request, response)
+      }))
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/phemex/monitor') {
       const body = await readRequestJson(request)
-      await withPhemexOperationLock(buildPhemexOperationKey(body), () => handlePhemexMonitor(request, response))
+      await withPhemexOperationLock(buildPhemexOperationKey(body), () => tradingMode.run(body, async () => {
+        if (body.mode === 'demo') return sendJson(response, 200, { ...await demoTrading.run(body, 'monitor'), revision: body.revision })
+        await handlePhemexMonitor(request, response)
+      }))
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/phemex/reset-state') {
       const body = await readRequestJson(request)
       await withPhemexOperationLock(buildPhemexOperationKey(body), async () => {
+        tradingMode.check(body)
+        if (body.mode === 'demo') {
+          demoTrading.reset(body.botId)
+          return sendJson(response, 200, { mode: 'demo', revision: body.revision, openOrders: [], message: 'Demo-Zustand zurückgesetzt. Echte Orders und Zustände bleiben unverändert.' })
+        }
         const result = await reconcileState({ ...body, symbol: toPhemexSpotSymbol(body.symbol), reset: true })
         sendJson(response, 200, result)
       })

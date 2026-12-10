@@ -24,16 +24,31 @@ try {
     baseAsset: 'SOL', quoteAsset: 'USDT', lower: 80, upper: 110, grids: 40,
     orderSize: 0.1, pollIntervalSeconds: 3, running: false, created: true,
   }] }
+  store.bots.push({ ...store.bots[0], id: 'second', name: 'Second bot' })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   let snapshots = 0, monitors = 0, secretWrites = 0, holdSnapshot = false, releaseSnapshot
   let holdMonitor = false, releaseMonitor
   let reconciles = 0
   let resetReply = 'html'
+  let trading = { botId: 'test', mode: 'live', revision: 'isolated-test-session' }
+  let secondMode = { botId: 'second', mode: 'demo', revision: 'second-demo' }
+  const monitoredBots = []
+  let modeChanges = 0
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     let data = {}
-    if (path === '/api/store') {
+    if (path === '/api/trading-mode') {
+      const botId = route.request().method() === 'POST' ? route.request().postDataJSON().botId : new URL(route.request().url()).searchParams.get('botId')
+      if (route.request().method() === 'POST') {
+        modeChanges++
+        const next = { botId, mode: route.request().postDataJSON().mode, revision: `test-${modeChanges}` }
+        if (botId === 'second') secondMode = next
+        else trading = next
+      }
+      data = botId === 'second' ? secondMode : trading
+    }
+    else if (path === '/api/store') {
       if (route.request().method() === 'POST') store = route.request().postDataJSON()
       else data = store
     } else if (path === '/api/phemex/secrets/status') {
@@ -43,10 +58,15 @@ try {
       snapshots++
       if (holdSnapshot) await new Promise(resolve => { releaseSnapshot = resolve })
       data = { candles: [{ time: 1700000000, open: 100, high: 102, low: 99, close: 101 }], balances: { base: 0.1, quote: 20 } }
+    } else if (path === '/api/phemex/create-grid') {
+      assert.equal(route.request().postDataJSON().mode, 'demo')
+      data = { ...trading, openOrders: [{ orderId: 'demo-example', side: 'buy', price: 99, baseSize: 0.1 }],
+        balances: { base: 0, quote: 10 }, message: 'DEMO', buyOrders: 1, sellOrders: 0 }
     } else if (path === '/api/phemex/monitor') {
       monitors++
+      monitoredBots.push(route.request().postDataJSON().botId)
       if (holdMonitor) await new Promise(resolve => { releaseMonitor = resolve })
-      data = { openOrders: [], balances: { base: 0.1, quote: 20 } }
+      data = { ...(route.request().postDataJSON().botId === 'second' ? secondMode : trading), openOrders: [], balances: { base: 0.1, quote: 20 } }
     } else if (path === '/api/phemex/reset-state') {
       reconciles++
       if (resetReply === 'html') return route.fulfill({ contentType: 'text/html', body: '<html>Old backend</html>' })
@@ -128,6 +148,38 @@ try {
   await page.locator('.form-grid select').selectOption('binance')
   await page.waitForTimeout(200)
   assert.deepEqual(errors, [], 'Unsupported exchange must not throw an unhandled error')
+  await page.locator('.form-grid select').selectOption('phemex')
+  if (await page.locator('.mechanics-toggle').getAttribute('aria-expanded') === 'false') await page.locator('.mechanics-toggle').click()
+  await page.getByRole('button', { name: 'Demo', exact: true }).click()
+  await page.getByText('DEMO · Simulation', { exact: true }).waitFor()
+  if (await page.locator('.mechanics-toggle').getAttribute('aria-expanded') === 'false') await page.locator('.mechanics-toggle').click()
+  const realOrdersBefore = structuredClone(store.bots[0].orders)
+  await page.getByRole('button', { name: 'Erstellen', exact: true }).click()
+  await page.waitForTimeout(300)
+  assert.deepEqual(store.bots[0].orders, realOrdersBefore, 'Demo must never overwrite real order storage')
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.getByRole('button', { name: 'Live', exact: true }).click()
+  assert.equal(modeChanges, 1, 'Canceled confirmation must not arm')
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Live', exact: true }).click()
+  await page.getByText('LIVE · Echtgeld', { exact: true }).waitFor()
+  await page.waitForTimeout(300)
+  assert.equal(store.bots[0].running, false, 'Arming must not start trading automatically')
+  assert.equal(monitors, 1)
+  assert.deepEqual(errors, [])
+  await page.getByText('Second bot', { exact: true }).click()
+  if (await page.locator('.mechanics-toggle').getAttribute('aria-expanded') === 'false') await page.locator('.mechanics-toggle').click()
+  await page.getByText('DEMO · Simulation', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await waitUntil(() => monitoredBots.includes('second'))
+  await page.getByText('Cycle test', { exact: true }).click()
+  if (await page.locator('.mechanics-toggle').getAttribute('aria-expanded') === 'false') await page.locator('.mechanics-toggle').click()
+  await page.getByText('LIVE · Echtgeld', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Demo', exact: true }).click()
+  const before = monitoredBots.filter(id => id === 'second').length
+  await waitUntil(() => monitoredBots.filter(id => id === 'second').length > before)
+  assert.equal(store.bots.find(bot => bot.id === 'second').running, true, 'Other bot keeps running in background after mode change')
+  assert.deepEqual(errors, [])
   console.log('Cycle UI checks passed: stopped chart, saved credentials, stop race, single-flight, unsupported exchange.')
 } finally {
   await browser?.close()
